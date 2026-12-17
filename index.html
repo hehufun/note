@@ -16,11 +16,11 @@
 :root{color-scheme:light dark;font:14px/1.6 system-ui,-apple-system,sans-serif}
 html,body{height:100vh;height:100dvh}
 body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:CanvasText;padding:calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))}
-.top{user-select:none;display:flex;align-items:center;gap:8px;padding-bottom:8px;border-bottom:1px solid color-mix(in srgb,CanvasText 15%,transparent);color:GrayText}
+.top{user-select:none;display:flex;align-items:center;gap:4px;padding-bottom:8px;border-bottom:1px solid color-mix(in srgb,CanvasText 15%,transparent);color:GrayText}
 .addr{display:flex;align-items:center;gap:6px;min-width:0;flex:1;overflow:hidden;cursor:pointer}
 .host{white-space:nowrap;flex-shrink:0}
 .path{flex:1;min-width:0;border:0;outline:0;background:none;color:CanvasText;font:inherit;padding:0;cursor:text;text-overflow:ellipsis}
-.dot{flex-shrink:0;width:24px;height:24px;margin:-6px -6px -6px 0;border:0;background:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.dot{flex-shrink:0;width:24px;height:24px;margin:-6px 0 -6px -8px;border:0;background:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
 .dot::before{content:"";width:8px;height:8px;border-radius:50%;background:#4caf50;box-shadow:0 0 5px #4caf50aa;transition:background .2s,box-shadow .2s}
 .dot.err::before{background:#e24b4a;box-shadow:0 0 5px #e24b4aaa}
 .wrap{position:relative;flex:1;min-height:0;margin:10px 0 4px;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:22px;corner-shape:superellipse(3);background-color:Field;box-shadow:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)),0 10px 26px -10px light-dark(rgba(0,0,0,.18),rgba(0,0,0,.75));transition:border-color .15s,box-shadow .15s}
@@ -71,13 +71,13 @@ body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:
 </head>
 <body>
 <header class="top">
+<button class="dot" id="dot" type="button" aria-label="theme"></button>
 <div class="addr" id="addr">
 <span class="host" id="hostDisplay"></span>
 <input class="path" id="pathInput" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="16" />
 </div>
-<button class="dot" id="dot" type="button" aria-label="theme"></button>
 </header>
-<div class="wrap" id="wrap">
+<div class="wrap nohl" id="wrap">
 <pre class="hl" id="hl" aria-hidden="true"></pre>
 <textarea id="note-editor" autofocus spellcheck="false" placeholder="✍️"></textarea>
 <div class="fx" id="fx"></div>
@@ -194,6 +194,7 @@ renderDot();
 }
 function load() {
 var v = "";
+document.title = cur === "/" ? "📝" : cur.slice(1);
 try { v = localStorage.getItem(L(cur)) || ""; err = false; } catch (e) { err = true; }
 ed.value = sp(v);
 if (ed.value) ed.setSelectionRange(ed.value.length, ed.value.length);
@@ -212,7 +213,7 @@ ed.value = sp(v);
 ed.setSelectionRange(a + before * 3, b + before * 3 + inside * 3);
 }
 var RING_KEY = "note-hehu-fun-ring";
-if (localStorage.getItem(RING_KEY) === "0") wrap.classList.add("noring");
+if (localStorage.getItem(RING_KEY) !== "1") wrap.classList.add("noring");
 var ringW = 0, ringH = 0;
 function sizeRing() {
 var w = wrap.offsetWidth, h = wrap.offsetHeight;
