@@ -25,12 +25,12 @@ body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:
 .dot.err::before{background:#e24b4a;box-shadow:0 0 5px #e24b4aaa}
 .wrap{position:relative;flex:1;min-height:0;margin:10px 0 4px;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:22px;corner-shape:superellipse(3);background-color:Field;box-shadow:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)),0 10px 26px -10px light-dark(rgba(0,0,0,.18),rgba(0,0,0,.75));transition:border-color .15s,box-shadow .15s}
 .wrap:focus-within{border-color:color-mix(in srgb,CanvasText 40%,transparent);box-shadow:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)),0 14px 32px -10px light-dark(rgba(0,0,0,.24),rgba(0,0,0,.9))}
-.hl,#note-editor{padding:14px 18px 14px 56px;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4;font:14px/30px "Sarasa Mono SC","Sarasa Term SC","Noto Sans Mono CJK SC",Consolas,"SF Mono",Menlo,"Microsoft YaHei","PingFang SC",monospace}
+.hl,#note-editor{padding:14px 18px 14px 56px;padding-bottom:30px;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4;font:14px/30px "Sarasa Mono SC","Sarasa Term SC","Noto Sans Mono CJK SC",Consolas,"SF Mono",Menlo,"Microsoft YaHei","PingFang SC",monospace}
 .hl{position:absolute;inset:0;z-index:2;margin:0;overflow:hidden;pointer-events:none;color:FieldText;counter-reset:ln}
 .hl .line{position:relative;min-height:30px}
-.hl .line::before{counter-increment:ln;content:counter(ln);position:absolute;left:-56px;top:0;width:42px;height:30px;padding-right:8px;box-sizing:border-box;text-align:right;font:12px/30px ui-monospace,"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;color:color-mix(in srgb,CanvasText 36%,transparent);font-variant-numeric:tabular-nums}
+.hl .line::before{counter-increment:ln;content:counter(ln);position:absolute;left:-56px;top:0;width:42px;height:30px;padding-right:8px;box-sizing:border-box;text-align:right;font:12px/30px ui-monospace,"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;color:GrayText;-webkit-text-fill-color:GrayText;opacity:.82;font-variant-numeric:tabular-nums}
 .hl .sp{position:relative}
-.hl .sp::before{content:"·";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:1;color:color-mix(in srgb,CanvasText 30%,transparent)}
+.hl .sp::before{content:"·";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:1;color:GrayText;-webkit-text-fill-color:GrayText;opacity:.55}
 #note-editor{position:relative;z-index:3;width:100%;height:100%;border:0;outline:0;resize:none;background:none;color:transparent;caret-color:FieldText;scrollbar-width:none;cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ctext y='28' font-size='26'%3E%E2%9C%8D%EF%B8%8F%3C/text%3E%3C/svg%3E") 4 28,text}
 .wrap.comp #note-editor{color:FieldText}
 .wrap.comp .hl .line{color:transparent}
@@ -52,16 +52,6 @@ body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:
 .edge.b::before{--g:0deg;left:0;right:0;bottom:6px;height:48px;border-radius:0 0 21px 21px;corner-shape:superellipse(3)}
 .edge.l::before{--g:90deg;top:0;bottom:0;left:6px;width:56px;border-radius:21px 0 0 21px;corner-shape:superellipse(3)}
 .edge.r::before{--g:270deg;top:0;bottom:0;right:6px;width:44px;border-radius:0 21px 21px 0;corner-shape:superellipse(3)}
-.ring{position:absolute;inset:-1px;z-index:6;padding:2px;border-radius:22px;corner-shape:superellipse(3);overflow:hidden;pointer-events:none;opacity:1;transition:opacity .25s;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
-.halo{position:absolute;inset:-1px;z-index:1;border-radius:22px;corner-shape:superellipse(3);pointer-events:none;opacity:1;transition:opacity .25s;box-shadow:0 0 10px rgba(255,130,80,.35),0 0 22px rgba(175,82,222,.28),0 0 42px rgba(50,173,230,.22);animation:breath 4s ease-in-out infinite}
-@keyframes breath{0%,100%{opacity:.35}50%{opacity:1}}
-.wrap.noring .ring,.wrap.noring .halo,.wrap.noring .fx{opacity:0}
-.wrap.noring .halo{animation:none}
-.ring i{position:absolute;left:50%;top:50%;width:var(--d,150vmax);height:var(--d,150vmax);transform:translate(-50%,-50%) rotate(0deg);background:conic-gradient(from 0deg,#ff453a 0deg,#ff9f0a 24deg,#ffe66d 46deg,#ffb340 64deg,#34c759 88deg,#5ee07a 112deg,#32ade6 136deg,#7ddcff 158deg,#5856d6 182deg,#7d7aff 204deg,#bf5af2 226deg,#ff2d92 248deg,#ff375f 270deg,#ff5c7a 290deg,#ff9f5a 312deg,#ffcf6b 332deg,#fff0c2 350deg,#ff453a 360deg);animation:ringspin 8s linear infinite;will-change:transform}
-@keyframes ringspin{to{transform:translate(-50%,-50%) rotate(360deg)}}
-.fx{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;border-radius:21px;corner-shape:superellipse(3);opacity:1;transition:opacity .2s}
-.fx i{position:absolute;display:block;width:var(--s,4px);height:var(--s,4px);border-radius:var(--r,50%);background:var(--c,#fff);opacity:0;transform:translate(-50%,-50%);animation:fxpop .5s cubic-bezier(.2,.65,.3,1) forwards;will-change:transform,opacity}
-@keyframes fxpop{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}65%{opacity:.85}100%{opacity:0;transform:translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 10px)) scale(.15) rotate(var(--t))}}
 .wrap.nohl .edge.l{width:24px}
 .wrap.nohl .hl,.wrap.nohl #note-editor{padding-left:18px}
 .wrap.nohl .hl .line::before{display:none}
@@ -80,15 +70,12 @@ body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:
 <div class="wrap nohl" id="wrap">
 <pre class="hl" id="hl" aria-hidden="true"></pre>
 <textarea id="note-editor" autofocus spellcheck="false" placeholder="✍️"></textarea>
-<div class="fx" id="fx"></div>
 <div class="fade t"></div>
 <div class="fade b"></div>
 <div class="edge t" id="edgeT"></div>
 <div class="edge b" id="edgeB"></div>
 <div class="edge l" id="edgeL"></div>
 <div class="edge r" id="edgeR"></div>
-<div class="halo"></div>
-<div class="ring"><i></i></div>
 </div>
 <div class="toast" id="toast"></div>
 <script>
@@ -104,7 +91,7 @@ return;
 }
 var $ = function (id) { return document.getElementById(id); };
 var ed = $("note-editor"), host = $("hostDisplay"), pathInput = $("pathInput"),
-dot = $("dot"), addr = $("addr"), toast = $("toast"), wrap = $("wrap"), fx = $("fx");
+dot = $("dot"), addr = $("addr"), toast = $("toast"), wrap = $("wrap");
 var PREFIX = "note-hehu-fun-", THEME_KEY = "note-hehu-fun-theme";
 var unsaved = false;
 var mq = matchMedia("(prefers-color-scheme: dark)");
@@ -155,17 +142,23 @@ wrap.classList.toggle("more", ed.scrollTop + ed.clientHeight < ed.scrollHeight -
 }
 function paint() {
 renderText();
-sizeRing();
+if (window.noteFx) window.noteFx.size();
 scrollSync();
 }
 ed.addEventListener("scroll", scrollSync);
-var compT = 0;
-ed.addEventListener("compositionstart", function () { wrap.classList.add("comp"); });
+var compT = 0, imeLen = 0;
+ed.addEventListener("compositionstart", function () { wrap.classList.add("comp"); imeLen = 0; });
+ed.addEventListener("compositionupdate", function (e) {
+var d = e.data || "";
+var back = d.length < imeLen;
+imeLen = d.length;
+if (window.noteFx) window.noteFx.type({ inputType: back ? "deleteContentBackward" : "insertText" });
+});
 ed.addEventListener("compositionend", function () {
 wrap.classList.remove("comp");
 compT = performance.now();
 paint();
-typeFx();
+if (window.noteFx) window.noteFx.type();
 });
 if (window.ResizeObserver) new ResizeObserver(paint).observe(ed);
 var edges = wrap.querySelectorAll(".edge");
@@ -183,7 +176,8 @@ var off = wrap.classList.toggle("noring");
 try { localStorage.setItem(RING_KEY, off ? "0" : "1"); } catch (e) {}
 });
 $("edgeL").addEventListener("click", function () {
-wrap.classList.toggle("nohl");
+var hidden = wrap.classList.toggle("nohl");
+try { localStorage.setItem(NOHL_KEY, hidden ? "0" : "1"); } catch (e) {}
 paint();
 });
 function saveNow() {
@@ -212,133 +206,15 @@ var inside = v.slice(a, b).split("\t").length - 1;
 ed.value = sp(v);
 ed.setSelectionRange(a + before * 3, b + before * 3 + inside * 3);
 }
-var RING_KEY = "note-hehu-fun-ring";
+var RING_KEY = "note-hehu-fun-ring", NOHL_KEY = "note-hehu-fun-nohl";
 if (localStorage.getItem(RING_KEY) !== "1") wrap.classList.add("noring");
-var ringW = 0, ringH = 0;
-function sizeRing() {
-var w = wrap.offsetWidth, h = wrap.offsetHeight;
-if (!w || !h || (w === ringW && h === ringH)) return;
-ringW = w; ringH = h;
-wrap.style.setProperty("--d", Math.ceil(Math.sqrt(w * w + h * h)) + 8 + "px");
-}
-var ringAs = [], ringEls = wrap.querySelectorAll(".ring i");
-for (var ri = 0; ri < ringEls.length; ri++) {
-var al = ringEls[ri].getAnimations ? ringEls[ri].getAnimations() : [];
-for (var aj = 0; aj < al.length; aj++) ringAs.push(al[aj]);
-}
-function setRingRate(r) {
-for (var i = 0; i < ringAs.length; i++) ringAs[i].playbackRate = r;
-}
-var ringE = 0, ringLast = 0, ringRaf = 0, ringRate = 1;
-function ringFrame(t) {
-var dt = ringLast ? Math.min(t - ringLast, 100) : 16;
-ringLast = t;
-ringE *= Math.exp(-dt / 800);
-var target = Math.min(1 + Math.pow(Math.max(0, ringE - 6), 1.3) * 0.9, 10);
-ringRate += (target - ringRate) * (1 - Math.exp(-dt / 450));
-setRingRate(ringRate);
-if (ringE > 6.01 || Math.abs(ringRate - 1) > 0.005) {
-ringRaf = requestAnimationFrame(ringFrame);
-} else {
-ringE = 0; ringRaf = 0; ringLast = 0; ringRate = 1;
-setRingRate(1);
-}
-}
-function ringPulse() {
-ringE = Math.min(ringE + 1, 30);
-if (!ringRaf) { ringLast = 0; ringRaf = requestAnimationFrame(ringFrame); }
-}
-var FX_COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#32ade6", "#5856d6", "#af52de", "#ff2d55", "#fff"];
-var lastFx = 0, fxCombo = 0, AC = null, noise = null;
-function caretRect() {
-var pos = ed.selectionEnd || ed.selectionStart || 0;
-var lines = hl.children, acc = 0;
-for (var i = 0; i < lines.length; i++) {
-var el = lines[i], len = el.textContent.length;
-if (pos <= acc + len) {
-var col = pos - acc, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), n, left = col;
-while ((n = w.nextNode())) {
-var l = n.nodeValue.length;
-if (left <= l) {
-var rg = document.createRange();
-rg.setStart(n, left);
-rg.collapse(true);
-var rc = rg.getBoundingClientRect();
-if (rc && rc.height) return rc;
-break;
-}
-left -= l;
-}
-var lr = el.getBoundingClientRect();
-return { left: lr.left, top: lr.top, height: lr.height || 30 };
-}
-acc += len + 1;
-}
-return null;
-}
-function clickSound(combo) {
-var C = window.AudioContext || window.webkitAudioContext;
-if (!C) return;
-try {
-if (!AC) {
-AC = new C();
-var L = AC.sampleRate * 0.05 | 0;
-noise = AC.createBuffer(1, L, AC.sampleRate);
-var d = noise.getChannelData(0);
-for (var i = 0; i < L; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / L) * (1 - i / L);
-}
-if (AC.state === "suspended") AC.resume();
-var t = AC.currentTime;
-var src = AC.createBufferSource(); src.buffer = noise;
-var bp = AC.createBiquadFilter(); bp.type = "bandpass";
-bp.frequency.value = 1900 + Math.random() * 800 + combo * 50; bp.Q.value = 1.1;
-var g = AC.createGain();
-g.gain.setValueAtTime(0.0001, t);
-g.gain.exponentialRampToValueAtTime(0.1 + Math.random() * 0.03, t + 0.003);
-g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-src.connect(bp); bp.connect(g); g.connect(AC.destination);
-src.start(t); src.stop(t + 0.07);
-var o = AC.createOscillator(); o.type = "sine";
-var f = 150 + Math.random() * 35 + combo * 7;
-o.frequency.setValueAtTime(f, t);
-o.frequency.exponentialRampToValueAtTime(f * 0.6, t + 0.045);
-var og = AC.createGain();
-og.gain.setValueAtTime(0.06, t);
-og.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
-o.connect(og); og.connect(AC.destination);
-o.start(t); o.stop(t + 0.06);
-} catch (err) {}
-}
-function fxDone() { if (this.parentNode) this.parentNode.removeChild(this); }
-function typeFx(e) {
-if (wrap.classList.contains("noring") || wrap.classList.contains("comp")) return;
-var now = performance.now();
-fxCombo = now - lastFx < 420 ? Math.min(fxCombo + 1, 8) : 0;
-lastFx = now;
-var rc = caretRect();
-if (rc) {
-var wr = wrap.getBoundingClientRect();
-var x = Math.max(2, Math.min(wr.width - 3, rc.left - wr.left - 1));
-var y = Math.max(2, Math.min(wr.height - 3, rc.top - wr.top - 1 + (rc.height || 30) / 2));
-var n = 3 + fxCombo + (e && /Paste/.test(e.inputType || "") ? 5 : 0);
-while (fx.children.length > 70) fx.removeChild(fx.firstChild);
-for (var i = 0; i < n; i++) {
-var p = document.createElement("i");
-var ang = Math.random() * Math.PI * 2, d = 10 + Math.random() * 26;
-var tx = Math.cos(ang) * d, ty = Math.sin(ang) * d - 14;
-var size = (2 + Math.random() * 3).toFixed(1);
-p.style.cssText = "left:" + x.toFixed(1) + "px;top:" + y.toFixed(1) + "px;--x:" + tx.toFixed(1) + "px;--y:" + ty.toFixed(1) + "px;--c:" + FX_COLORS[(Math.random() * FX_COLORS.length) | 0] + ";--s:" + size + "px;--r:" + (Math.random() < 0.5 ? "50%" : "1px") + ";--t:" + ((Math.random() * 180 - 90) | 0) + "deg;animation-duration:" + (380 + Math.random() * 260 | 0) + "ms";
-p.addEventListener("animationend", fxDone);
-fx.appendChild(p);
-}
-}
-clickSound(fxCombo);
-}
+if (localStorage.getItem(NOHL_KEY) === "1") wrap.classList.remove("nohl");
 function onInput(e) {
 expandTabs();
-ringPulse();
+if (window.noteFx) window.noteFx.pulse();
+if (ed.selectionEnd === ed.value.length) ed.scrollTop = ed.scrollHeight;
 paint();
-if (e && performance.now() - compT > 80) typeFx(e);
+if (e && !wrap.classList.contains("comp") && performance.now() - compT > 80 && window.noteFx) window.noteFx.type(e);
 unsaved = true;
 clearTimeout(saveTimer);
 saveTimer = setTimeout(saveNow, 350);
@@ -432,6 +308,20 @@ dot.title = new Date().toLocaleString();
 tick();
 setInterval(tick, 1000);
 load();
+function loadFx() {
+var css = document.createElement("link");
+css.rel = "stylesheet"; css.href = "fx.css"; document.head.appendChild(css);
+var js = document.createElement("script");
+js.src = "fx.js"; document.body.appendChild(js);
+}
+function afterPaint(fn) {
+if (window.requestAnimationFrame) requestAnimationFrame(function () {
+if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 1200 });
+else setTimeout(fn, 50);
+});
+else setTimeout(fn, 50);
+}
+afterPaint(loadFx);
 })();
 </script>
 <script>

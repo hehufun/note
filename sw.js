@@ -1,6 +1,8 @@
-const CACHE = "note-v2.5";
+const CACHE = "note-v3.0";
 const ASSETS = [
   "index.html",
+  "fx.css",
+  "fx.js",
   "icon.svg",
   "icon-192.png",
   "icon-512.png",
