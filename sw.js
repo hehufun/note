@@ -1,4 +1,4 @@
-const CACHE = "note-v2.3";
+const CACHE = "note-v2.5";
 const ASSETS = [
   "index.html",
   "icon.svg",
@@ -31,20 +31,26 @@ self.addEventListener("activate", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const { request } = e;
+  const url = new URL(request.url);
+
+  // Never cache sync API traffic (including cross-origin backends).
+  if (url.origin !== location.origin || url.pathname.startsWith("/api/sync")) {
+    return;
+  }
 
   if (request.mode === "navigate") {
     e.respondWith(
-      caches.match("index.html").then((cached) => {
-        const refresh = fetch("index.html")
-          .then((response) => {
-            caches
-              .open(CACHE)
-              .then((c) => c.put("index.html", response.clone()));
-            return response;
-          })
-          .catch(() => cached);
-        return cached || refresh;
-      }),
+      fetch(request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((c) => c.put("index.html", copy));
+          }
+          return response;
+        })
+        .catch(() =>
+          caches.match("index.html").then((cached) => cached || caches.match(request)),
+        ),
     );
     return;
   }

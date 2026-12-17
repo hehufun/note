@@ -1,788 +1,440 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
-    />
-    <meta
-      name="theme-color"
-      content="#f5f3f0"
-      media="(prefers-color-scheme: light)"
-    />
-    <meta
-      name="theme-color"
-      content="#191919"
-      media="(prefers-color-scheme: dark)"
-    />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <link rel="icon" type="image/svg+xml" href="icon.svg" />
-    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <link rel="manifest" href="manifest.webmanifest" />
-    <title>📝</title>
-    <style>
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
-      }
-      :root {
-        --bg: #f5f3f0;
-        --card: #fff;
-        --text: #2c2c2c;
-        --muted: #7a7a7a;
-        --border: #e6e2dc;
-        --radius: 12px;
-        --font: system-ui, -apple-system, sans-serif;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #191919;
-          --card: #262626;
-          --text: #e8e6e2;
-          --muted: #8a8a8a;
-          --border: #333;
-        }
-      }
-      html,
-      body {
-        height: 100vh;
-        height: 100dvh;
-      }
-      body {
-        overflow: hidden;
-        background: var(--bg);
-        color: var(--text);
-        font: 13px/1.5 var(--font);
-        display: flex;
-        flex-direction: column;
-        padding: calc(10px + env(safe-area-inset-top))
-          calc(14px + env(safe-area-inset-right))
-          calc(8px + env(safe-area-inset-bottom))
-          calc(14px + env(safe-area-inset-left));
-      }
-      .top-bar {
-        user-select: none;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        padding-bottom: 8px;
-        border-bottom: 1px solid var(--border);
-        color: var(--muted);
-      }
-      .top-bar .addr {
-        display: flex;
-        align-items: center;
-        min-width: 0;
-        flex: 1;
-        overflow: hidden;
-        cursor: pointer;
-        user-select: none;
-        gap: 6px;
-      }
-      .top-bar .addr .host,
-      .top-bar .addr .path-input {
-        cursor: text;
-        user-select: none;
-      }
-      .top-bar .host {
-        color: var(--muted);
-        font-size: 14px;
-        white-space: nowrap;
-        flex-shrink: 0;
-      }
-      .top-bar .path-input {
-        flex: 1;
-        min-width: 0;
-        border: none;
-        outline: none;
-        background: transparent;
-        color: var(--text);
-        font: 14px/1.5 var(--font);
-        padding: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .top-bar .icon {
-        flex-shrink: 0;
-        width: 20px;
-        height: 20px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 15px;
-        line-height: 1;
-        cursor: pointer;
-        user-select: none;
-        opacity: 0.85;
-      }
-      .top-bar .icon.typing,
-      .top-bar .icon.loading {
-        animation: pulse 0.8s infinite alternate;
-      }
-      @keyframes pulse {
-        from {
-          opacity: 0.4;
-        }
-        to {
-          opacity: 1;
-        }
-      }
-      @keyframes syncPulse {
-        0%,
-        100% {
-          transform: scale(1);
-          opacity: 1;
-        }
-        50% {
-          transform: scale(1.8);
-          opacity: 0.5;
-        }
-      }
-      @keyframes syncPop {
-        0% {
-          transform: scale(1);
-        }
-        40% {
-          transform: scale(2);
-        }
-        100% {
-          transform: scale(1);
-        }
-      }
-      .editor-wrap {
-        flex: 1;
-        min-height: 0;
-        padding: 8px 0 6px;
-      }
-      #note-editor {
-        width: 100%;
-        height: 100%;
-        border: none;
-        outline: none;
-        resize: none;
-        padding: 14px 16px;
-        font: 14px/1.6 var(--font);
-        white-space: pre-wrap;
-        tab-size: 4;
-        background: var(--card);
-        color: var(--text);
-        border-radius: var(--radius);
-        border: 1px solid transparent;
-        cursor:
-          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ctext y='28' font-size='26'%3E%E2%9C%8D%EF%B8%8F%3C/text%3E%3C/svg%3E")
-            4 28,
-          text;
-      }
-      #note-editor:focus {
-        border-color: var(--border);
-      }
-      #note-editor.locked {
-        cursor: default;
-        opacity: 0.85;
-      }
-      #note-editor::placeholder {
-        color: var(--muted);
-        opacity: 0.5;
-        font-size: 16px;
-      }
-      #note-editor::-webkit-scrollbar {
-        width: 5px;
-      }
-      #note-editor::-webkit-scrollbar-thumb {
-        background: var(--border);
-        border-radius: 10px;
-      }
-      .footer {
-        flex-shrink: 0;
-        padding-top: 6px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 7px;
-        font-size: 12px;
-        user-select: none;
-        color: var(--muted);
-        opacity: 0.5;
-      }
-      .footer:hover {
-        opacity: 0.85;
-      }
-      .footer .sync-id-wrap {
-        display: inline-flex;
-        align-items: center;
-        gap: 2px;
-      }
-      .footer .sync-id-display {
-        color: var(--muted);
-        font: 12px/1.5 var(--font);
-        max-width: 120px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .footer .sync-id-input {
-        display: none;
-        border: none;
-        background: transparent;
-        color: var(--text);
-        font: 12px/1.5 var(--font);
-        padding: 0;
-        outline: none;
-        width: 100px;
-      }
-      .footer .sync-id-wrap.editing .sync-id-display {
-        display: none;
-      }
-      .footer .sync-id-wrap.editing .sync-id-input {
-        display: inline-block;
-      }
-      .footer .sync-btn {
-        cursor: pointer;
-        opacity: 0.6;
-        font-size: 13px;
-        transition:
-          opacity 0.15s,
-          transform 0.15s;
-      }
-      .footer .sync-btn:hover {
-        opacity: 1;
-        transform: scale(1.15);
-      }
-      .footer .dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: var(--muted);
-        flex-shrink: 0;
-      }
-      .footer .dot.saved {
-        background: #4caf50;
-        animation: syncPop 0.4s ease;
-      }
-      .footer .dot.loading {
-        background: #90a4ae;
-        animation: syncPulse 0.8s ease-in-out infinite;
-      }
-      .footer .dot.error {
-        background: #e24b4a;
-        animation: syncPop 0.4s ease;
-      }
-      .toast {
-        position: fixed;
-        left: 50%;
-        bottom: 26px;
-        transform: translateX(-50%) translateY(8px);
-        background: var(--text);
-        color: var(--bg);
-        padding: 6px 12px;
-        border-radius: 8px;
-        font-size: 12px;
-        opacity: 0;
-        pointer-events: none;
-        transition:
-          opacity 0.2s ease,
-          transform 0.2s ease;
-        z-index: 50;
-        max-width: 90vw;
-        word-break: break-all;
-        text-align: center;
-      }
-      .toast.show {
-        opacity: 0.92;
-        transform: translateX(-50%) translateY(0);
-      }
-    </style>
-  </head>
-  <body>
-    <header class="top-bar">
-      <div class="addr" id="addr">
-        <span class="host" id="hostDisplay"></span>
-        <input
-          class="path-input"
-          id="pathInput"
-          type="text"
-          spellcheck="false"
-          autocapitalize="off"
-          autocomplete="off"
-          maxlength="16"
-        />
-        <span class="icon" id="lockIcon">🔓</span>
-        <span class="icon" id="statusIcon">💾</span>
-      </div>
-    </header>
-
-    <div class="editor-wrap">
-      <textarea id="note-editor" autofocus placeholder="✍️"></textarea>
-    </div>
-
-    <footer class="footer">
-      <span id="clock"></span>
-      <span class="sync-btn" id="syncUpload">⬆️</span>
-      <span class="dot saved" id="syncDot"></span>
-      <span class="sync-btn" id="syncDownload">⬇️</span>
-      <span class="sync-id-wrap" id="syncIdWrap">
-        <span class="sync-id-display" id="syncIdDisplay"></span>
-        <input
-          class="sync-id-input"
-          id="syncIdInput"
-          type="text"
-          maxlength="16"
-          spellcheck="false"
-          autocapitalize="off"
-          autocomplete="off"
-        />
-      </span>
-    </footer>
-    <div class="toast" id="toast"></div>
-
-    <script>
-      (function () {
-        "use strict";
-
-        // Bootstrap redirect: if loaded from a real (non-root) pathname
-        // such as /1 — which happens when the Service Worker serves
-        // index.html for any path, or on a direct hit — rewrite to the
-        // canonical hash route /#/1 so keyPath() reads the deep path.
-        (function () {
-          var p = location.pathname;
-          if (p && p !== "/" && p !== "/index.html" && p !== "/404.html") {
-            location.replace("/#" + p + location.search);
-          }
-        })();
-        if (
-          location.pathname !== "/" &&
-          location.pathname !== "/index.html" &&
-          location.pathname !== "/404.html" &&
-          !location.hash
-        ) {
-          return; // hash navigation already scheduled; skip app init
-        }
-
-        // Full-hash routing: the deep path lives in location.hash, so the
-        // app behaves identically on file://, COS and GitHub (root domain).
-        // 404.html maps any legacy real-path request back to a hash route.
-
-        const editor = document.getElementById("note-editor");
-        const hostDisplay = document.getElementById("hostDisplay");
-        const pathInput = document.getElementById("pathInput");
-        const statusIcon = document.getElementById("statusIcon");
-        const lockIcon = document.getElementById("lockIcon");
-        const clock = document.getElementById("clock");
-
-        let isLocked = false;
-
-        lockIcon.addEventListener("click", function (e) {
-          e.stopPropagation();
-          isLocked = !isLocked;
-          if (isLocked) {
-            editor.readOnly = true;
-            editor.classList.add("locked");
-            lockIcon.textContent = "🔒";
-            lockIcon.title = "🔒";
-          } else {
-            editor.readOnly = false;
-            editor.classList.remove("locked");
-            lockIcon.textContent = "🔓";
-            lockIcon.title = "🔓";
-          }
-        });
-
-        const STORAGE_PREFIX = "note-hehu-fun-";
-        const isFile = location.protocol === "file:";
-
-        // Scroll direction on statusIcon — temporary override
-        let scrollDirTimer = null;
-        editor.addEventListener(
-          "wheel",
-          function (e) {
-            if (isLocked) return;
-            statusIcon.textContent = e.deltaY > 0 ? "👇" : "👆";
-            clearTimeout(scrollDirTimer);
-            scrollDirTimer = setTimeout(showSaved, 500);
-          },
-          { passive: true },
-        );
-
-        function normalize(p) {
-          p = (p || "").trim();
-          if (!p.startsWith("/")) p = "/" + p;
-          p = p.replace(/\/+$/, "");
-          return p === "" ? "/" : p;
-        }
-        function decodePath(p) {
-          return (p || "")
-            .split("/")
-            .map(function (seg) {
-              if (!seg) return seg;
-              try {
-                return decodeURIComponent(seg);
-              } catch (e) {
-                return seg;
-              }
-            })
-            .join("/");
-        }
-        function keyPath() {
-          const h = location.hash ? location.hash.slice(1) : "";
-          // Strip only trailing ?id=... param, leave other ? in path untouched
-          const stripped = h.replace(/\?id=[^&]*$/, "");
-          return normalize(decodePath(stripped));
-        }
-        let currentPath = keyPath();
-        if (!isFile && location.host) {
-          hostDisplay.textContent = location.host + "/#/";
-        } else {
-          hostDisplay.textContent = "📄 /#/";
-        }
-        pathInput.value = currentPath === "/" ? "" : currentPath.slice(1);
-
-        function getKey() {
-          return STORAGE_PREFIX + currentPath;
-        }
-
-        function setStatus(icon, state) {
-          statusIcon.textContent = icon;
-          statusIcon.className =
-            "icon" +
-            (state === "typing" || state === "loading" ? " " + state : "");
-          statusIcon.title = fullUrl();
-        }
-        let timer = null;
-        function showSaved() {
-          setStatus("💾", "saved");
-        }
-        function showTyping() {
-          setStatus("✍️", "typing");
-          clearTimeout(timer);
-          timer = setTimeout(showSaved, 800);
-        }
-        function showLoading() {
-          setStatus("🔄", "loading");
-          setTimeout(showSaved, 300);
-        }
-
-        function load() {
-          showLoading();
-          const val = localStorage.getItem(getKey()) || "";
-          editor.value = val;
-          if (val) editor.setSelectionRange(val.length, val.length);
-          setTimeout(showSaved, 120);
-        }
-
-        let saveTimer = null;
-        function save() {
-          clearTimeout(saveTimer);
-          saveTimer = setTimeout(() => {
-            localStorage.setItem(getKey(), editor.value);
-            showSaved();
-          }, 400);
-        }
-        function saveNow() {
-          clearTimeout(saveTimer);
-          localStorage.setItem(getKey(), editor.value);
-          showSaved();
-        }
-
-        editor.addEventListener("keydown", (e) => {
-          if (e.key === "Tab") {
-            if (isLocked) {
-              e.preventDefault();
-              return;
-            }
-            e.preventDefault();
-            const start = editor.selectionStart;
-            editor.value =
-              editor.value.substring(0, start) +
-              "\t" +
-              editor.value.substring(editor.selectionEnd);
-            editor.selectionStart = editor.selectionEnd = start + 1;
-            save();
-            showTyping();
-          }
-        });
-        editor.addEventListener("input", () => {
-          if (isLocked) return;
-          save();
-          showTyping();
-        });
-        window.addEventListener("beforeunload", () => {
-          localStorage.setItem(getKey(), editor.value);
-        });
-
-        function navigateTo(raw) {
-          let target = (raw || "").trim().slice(0, 16);
-          if (target && !target.startsWith("/")) target = "/" + target;
-          target = normalize(decodePath(target));
-          if (target === currentPath) {
-            editor.focus();
-            return;
-          }
-          currentPath = target;
-          pathInput.value = target === "/" ? "" : target.slice(1);
-          if (target === "/") {
-            if (location.hash)
-              history.replaceState(null, "", location.pathname);
-          } else {
-            location.hash = target;
-          }
-          load();
-        }
-
-        pathInput.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            navigateTo(pathInput.value);
-            editor.focus();
-          }
-        });
-        pathInput.addEventListener("focus", () => pathInput.select());
-        window.addEventListener("popstate", () => {
-          const p = keyPath();
-          if (p === currentPath) return;
-          currentPath = p;
-          pathInput.value = p === "/" ? "" : p.slice(1);
-          load();
-        });
-        window.addEventListener("hashchange", () => {
-          const p = keyPath();
-          if (p === currentPath) return;
-          currentPath = p;
-          pathInput.value = p === "/" ? "" : p.slice(1);
-          load();
-        });
-
-        // Cross-instance sync: when this tab loses focus or is hidden, flush
-        // to storage immediately; when it regains focus/visibility, reload the
-        // latest saved content so same-path instances stay consistent.
-        window.addEventListener("blur", saveNow);
-        window.addEventListener("focus", load);
-        document.addEventListener("visibilitychange", function () {
-          if (document.visibilityState === "hidden") saveNow();
-          else load();
-        });
-
-        const addr = document.getElementById("addr");
-        const toast = document.getElementById("toast");
-        let toastTimer = null;
-
-        function fullUrl() {
-          var url = location.origin + location.pathname + "#" + currentPath;
-          var id = syncIdInput.value.trim();
-          if (id) url += "?id=" + id.replace(/[&#]/g, function (c) {
-            return "%" + c.charCodeAt(0).toString(16).toUpperCase();
-          });
-          return url;
-        }
-        function fallbackCopy(text) {
-          const ta = document.createElement("textarea");
-          ta.value = text;
-          ta.style.position = "fixed";
-          ta.style.opacity = "0";
-          document.body.appendChild(ta);
-          ta.focus();
-          ta.select();
-          try {
-            document.execCommand("copy");
-          } catch (e) {}
-          document.body.removeChild(ta);
-        }
-        function showCopied(msg) {
-          toast.textContent = msg || fullUrl() + " ✅";
-          toast.classList.add("show");
-          clearTimeout(toastTimer);
-          toastTimer = setTimeout(function () {
-            toast.classList.remove("show");
-          }, 2000);
-        }
-        function copyToClipboard(text, msg) {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(
-              function () {
-                showCopied(msg);
-              },
-              function () {
-                fallbackCopy(text);
-                showCopied(msg);
-              },
-            );
-          } else {
-            fallbackCopy(text);
-            showCopied(msg);
-          }
-        }
-        function copyLink() {
-          copyToClipboard(fullUrl());
-        }
-        statusIcon.addEventListener("click", function (e) {
-          e.stopPropagation();
-          copyToClipboard(editor.value, "📋 ✅");
-        });
-        addr.addEventListener("click", function (e) {
-          if (e.target === pathInput || e.target === statusIcon) return;
-          copyLink();
-        });
-
-        // Cloud sync (CF Worker backend placeholder)
-        const SYNC_API = "https://note-sync.hehufun.workers.dev";
-        const SYNC_KEY = "note-hehu-fun-cloud-sync-id";
-
-        var syncIdInput = document.getElementById("syncIdInput");
-        var syncIdDisplay = document.getElementById("syncIdDisplay");
-        var syncIdWrap = document.getElementById("syncIdWrap");
-        var syncUpload = document.getElementById("syncUpload");
-        var syncDownload = document.getElementById("syncDownload");
-        var syncDot = document.getElementById("syncDot");
-
-        (function () {
-          var v = localStorage.getItem(SYNC_KEY) || "";
-          // Override with ?id= from hash or search
-          var idMatch = location.hash.match(/[?&]id=([^&]*)/)
-            || location.search.match(/[?&]id=([^&]*)/);
-          if (idMatch) {
-            v = decodeURIComponent(idMatch[1]).slice(0, 16);
-            localStorage.setItem(SYNC_KEY, v);
-          }
-          syncIdInput.value = v;
-          syncIdDisplay.textContent = v;
-        })();
-
-        syncDot.addEventListener("click", function (e) {
-          e.stopPropagation();
-          syncIdWrap.classList.add("editing");
-          syncIdInput.focus();
-          syncIdInput.select();
-        });
-        syncIdInput.addEventListener("blur", function () {
-          commitSyncId();
-        });
-        syncIdInput.addEventListener("keydown", function (e) {
-          if (e.key === "Enter") {
-            syncIdInput.blur();
-          }
-        });
-        function commitSyncId() {
-          var v = syncIdInput.value.trim().slice(0, 16);
-          syncIdInput.value = v;
-          syncIdDisplay.textContent = v;
-          localStorage.setItem(SYNC_KEY, v);
-          syncIdWrap.classList.remove("editing");
-        }
-
-        function setSyncDot(state) {
-          syncDot.className = "dot " + state;
-        }
-        function setSyncBusy(busy) {
-          syncUpload.style.pointerEvents = busy ? "none" : "";
-          syncDownload.style.pointerEvents = busy ? "none" : "";
-          syncUpload.style.opacity = busy ? ".3" : "";
-          syncDownload.style.opacity = busy ? ".3" : "";
-          lockIcon.style.pointerEvents = busy ? "none" : "";
-          lockIcon.style.opacity = busy ? ".3" : "";
-        }
-
-        function lockForSync() {
-          if (!isLocked) {
-            isLocked = true;
-            editor.readOnly = true;
-            editor.classList.add("locked");
-            lockIcon.textContent = "🔒";
-            return false; // was unlocked
-          }
-          return true; // was already locked
-        }
-        function unlockAfterSync(wasLocked) {
-          if (!wasLocked) {
-            isLocked = false;
-            editor.readOnly = false;
-            editor.classList.remove("locked");
-            lockIcon.textContent = "🔓";
-          }
-        }
-
-        async function syncUploadAction() {
-          var wasLocked = lockForSync();
-          setSyncDot("loading");
-          setSyncBusy(true);
-          try {
-            var sid = syncIdInput.value.trim();
-            var text = editor.value;
-            var stream = new Blob([new TextEncoder().encode(text)])
-              .stream()
-              .pipeThrough(new CompressionStream("gzip"));
-            var compressed = await new Response(stream).arrayBuffer();
-            var u = SYNC_API
-              + "/" + encodeURIComponent(sid)
-              + "?p=" + encodeURIComponent(currentPath);
-            var resp = await fetch(u, { method: "PUT", body: compressed });
-            if (!resp.ok) { throw new Error("HTTP " + resp.status + " " + (await resp.text())); }
-            setSyncDot("saved");
-          } catch (e) {
-            console.error("upload fail:", e);
-            setSyncDot("error");
-          }
-          setSyncBusy(false);
-          unlockAfterSync(wasLocked);
-        }
-
-        async function syncDownloadAction() {
-          var wasLocked = lockForSync();
-          setSyncDot("loading");
-          setSyncBusy(true);
-          try {
-            var sid = syncIdInput.value.trim();
-            var u = SYNC_API
-              + "/" + encodeURIComponent(sid)
-              + "?p=" + encodeURIComponent(currentPath);
-            var resp = await fetch(u);
-            if (!resp.ok) { throw new Error("HTTP " + resp.status + " " + (await resp.text())); }
-            var compressed = await resp.arrayBuffer();
-            var stream = new Blob([compressed])
-              .stream()
-              .pipeThrough(new DecompressionStream("gzip"));
-            var text = await new Response(stream).text();
-            editor.value = text;
-            saveNow();
-            setSyncDot("saved");
-          } catch (e) {
-            console.error("download fail:", e);
-            setSyncDot("error");
-          }
-          setSyncBusy(false);
-          unlockAfterSync(wasLocked);
-        }
-
-        syncUpload.addEventListener("click", syncUploadAction);
-        syncDownload.addEventListener("click", syncDownloadAction);
-
-        function updateClock() {
-          const now = new Date();
-          clock.textContent = now.toLocaleString([], {
-            year: "numeric",
-            month: "2-digit",
-            day: "2-digit",
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit",
-          });
-        }
-        updateClock();
-        setInterval(updateClock, 1000);
-
-        load();
-
-        // Auto-download if URL carried ?id= param (fresh link from another device)
-        if (syncIdInput.value.trim()) {
-          setTimeout(syncDownloadAction, 300);
-        }
-      })();
-    </script>
-    <script>
-      if ("serviceWorker" in navigator)
-        navigator.serviceWorker.register("sw.js");
-    </script>
-  </body>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<link rel="icon" type="image/svg+xml" href="icon.svg" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="manifest" href="manifest.webmanifest" />
+<title>📝</title>
+<script>(function(){try{var t=localStorage.getItem("note-hehu-fun-theme");if(t)document.documentElement.style.colorScheme=t}catch(e){}})()</script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{color-scheme:light dark;font:14px/1.6 system-ui,-apple-system,sans-serif}
+html,body{height:100vh;height:100dvh}
+body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:CanvasText;padding:calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))}
+.top{user-select:none;display:flex;align-items:center;gap:8px;padding-bottom:8px;border-bottom:1px solid color-mix(in srgb,CanvasText 15%,transparent);color:GrayText}
+.addr{display:flex;align-items:center;gap:6px;min-width:0;flex:1;overflow:hidden;cursor:pointer}
+.host{white-space:nowrap;flex-shrink:0}
+.path{flex:1;min-width:0;border:0;outline:0;background:none;color:CanvasText;font:inherit;padding:0;cursor:text;text-overflow:ellipsis}
+.dot{flex-shrink:0;width:24px;height:24px;margin:-6px -6px -6px 0;border:0;background:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.dot::before{content:"";width:8px;height:8px;border-radius:50%;background:#4caf50;box-shadow:0 0 5px #4caf50aa;transition:background .2s,box-shadow .2s}
+.dot.err::before{background:#e24b4a;box-shadow:0 0 5px #e24b4aaa}
+.wrap{position:relative;flex:1;min-height:0;margin:10px 0 4px;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:22px;corner-shape:superellipse(3);background-color:Field;box-shadow:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)),0 10px 26px -10px light-dark(rgba(0,0,0,.18),rgba(0,0,0,.75));transition:border-color .15s,box-shadow .15s}
+.wrap:focus-within{border-color:color-mix(in srgb,CanvasText 40%,transparent);box-shadow:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)),0 14px 32px -10px light-dark(rgba(0,0,0,.24),rgba(0,0,0,.9))}
+.hl,#note-editor{padding:14px 18px 14px 56px;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4;font:14px/30px "Sarasa Mono SC","Sarasa Term SC","Noto Sans Mono CJK SC",Consolas,"SF Mono",Menlo,"Microsoft YaHei","PingFang SC",monospace}
+.hl{position:absolute;inset:0;z-index:2;margin:0;overflow:hidden;pointer-events:none;color:FieldText;counter-reset:ln}
+.hl .line{position:relative;min-height:30px}
+.hl .line::before{counter-increment:ln;content:counter(ln);position:absolute;left:-56px;top:0;width:42px;height:30px;padding-right:8px;box-sizing:border-box;text-align:right;font:12px/30px ui-monospace,"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;color:color-mix(in srgb,CanvasText 36%,transparent);font-variant-numeric:tabular-nums}
+.hl .sp{position:relative}
+.hl .sp::before{content:"·";position:absolute;left:50%;top:0;transform:translateX(-50%);color:color-mix(in srgb,CanvasText 30%,transparent)}
+#note-editor{position:relative;z-index:3;width:100%;height:100%;border:0;outline:0;resize:none;background:none;color:transparent;caret-color:FieldText;scrollbar-width:none;cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ctext y='28' font-size='26'%3E%E2%9C%8D%EF%B8%8F%3C/text%3E%3C/svg%3E") 4 28,text}
+.wrap.comp #note-editor{color:FieldText}
+.wrap.comp .hl .line{color:transparent}
+#note-editor::placeholder{color:GrayText;opacity:.55}
+#note-editor::-webkit-scrollbar{display:none}
+.fade{position:absolute;left:0;right:0;height:54px;pointer-events:none;z-index:4}
+.fade.t{top:0;border-radius:21px 21px 0 0;corner-shape:superellipse(3);background:linear-gradient(Field,transparent);opacity:0;transition:opacity .2s}
+.wrap.scrolled .fade.t{opacity:1}
+.fade.b{bottom:0;border-radius:0 0 21px 21px;corner-shape:superellipse(3);background:linear-gradient(transparent,Field);opacity:0;transition:opacity .2s}
+.wrap.more .fade.b{opacity:1}
+.edge{position:absolute;z-index:5;cursor:pointer}
+.edge.t{top:-8px;left:0;right:0;height:22px}
+.edge.b{bottom:-6px;left:0;right:0;height:20px}
+.edge.l{left:-6px;top:0;bottom:0;width:62px}
+.edge.r{right:-6px;top:0;bottom:0;width:24px}
+.edge::before{content:"";position:absolute;opacity:0;pointer-events:none;transition:opacity .18s;background:linear-gradient(var(--g,180deg),color-mix(in srgb,#99cc99 24%,transparent),color-mix(in srgb,#99cc99 11%,transparent) 34%,color-mix(in srgb,#99cc99 3%,transparent) 66%,transparent)}
+.edge:hover::before{opacity:1}
+.edge.t::before{left:0;right:0;top:8px;height:48px;border-radius:21px 21px 0 0;corner-shape:superellipse(3)}
+.edge.b::before{--g:0deg;left:0;right:0;bottom:6px;height:48px;border-radius:0 0 21px 21px;corner-shape:superellipse(3)}
+.edge.l::before{--g:90deg;top:0;bottom:0;left:6px;width:56px;border-radius:21px 0 0 21px;corner-shape:superellipse(3)}
+.edge.r::before{--g:270deg;top:0;bottom:0;right:6px;width:44px;border-radius:0 21px 21px 0;corner-shape:superellipse(3)}
+.ring{position:absolute;inset:-1px;z-index:6;padding:2px;border-radius:22px;corner-shape:superellipse(3);overflow:hidden;pointer-events:none;opacity:1;transition:opacity .25s;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
+.halo{position:absolute;inset:-1px;z-index:1;border-radius:22px;corner-shape:superellipse(3);pointer-events:none;opacity:1;transition:opacity .25s;box-shadow:0 0 10px rgba(255,130,80,.35),0 0 22px rgba(175,82,222,.28),0 0 42px rgba(50,173,230,.22);animation:breath 4s ease-in-out infinite}
+@keyframes breath{0%,100%{opacity:.35}50%{opacity:1}}
+.wrap.noring .ring,.wrap.noring .halo,.wrap.noring .fx{opacity:0}
+.wrap.noring .halo{animation:none}
+.ring i{position:absolute;left:50%;top:50%;width:var(--d,150vmax);height:var(--d,150vmax);transform:translate(-50%,-50%) rotate(0deg);background:conic-gradient(from 0deg,#ff453a 0deg,#ff9f0a 24deg,#ffe66d 46deg,#ffb340 64deg,#34c759 88deg,#5ee07a 112deg,#32ade6 136deg,#7ddcff 158deg,#5856d6 182deg,#7d7aff 204deg,#bf5af2 226deg,#ff2d92 248deg,#ff375f 270deg,#ff5c7a 290deg,#ff9f5a 312deg,#ffcf6b 332deg,#fff0c2 350deg,#ff453a 360deg);animation:ringspin 8s linear infinite;will-change:transform}
+@keyframes ringspin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+.fx{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;border-radius:21px;corner-shape:superellipse(3);opacity:1;transition:opacity .2s}
+.fx i{position:absolute;display:block;width:var(--s,4px);height:var(--s,4px);border-radius:var(--r,50%);background:var(--c,#fff);opacity:0;transform:translate(-50%,-50%);animation:fxpop .5s cubic-bezier(.2,.65,.3,1) forwards;will-change:transform,opacity}
+@keyframes fxpop{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}65%{opacity:.85}100%{opacity:0;transform:translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 10px)) scale(.15) rotate(var(--t))}}
+.wrap.nohl .edge.l{width:24px}
+.wrap.nohl .hl,.wrap.nohl #note-editor{padding-left:18px}
+.wrap.nohl .hl .line::before{display:none}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,8px);background:CanvasText;color:Canvas;padding:6px 12px;border-radius:8px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50;max-width:90vw;word-break:break-all;text-align:center}
+.toast.show{opacity:.92;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+<header class="top">
+<div class="addr" id="addr">
+<span class="host" id="hostDisplay"></span>
+<input class="path" id="pathInput" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="16" />
+</div>
+<button class="dot" id="dot" type="button" aria-label="theme"></button>
+</header>
+<div class="wrap" id="wrap">
+<pre class="hl" id="hl" aria-hidden="true"></pre>
+<textarea id="note-editor" autofocus spellcheck="false" placeholder="✍️"></textarea>
+<div class="fx" id="fx"></div>
+<div class="fade t"></div>
+<div class="fade b"></div>
+<div class="edge t" id="edgeT"></div>
+<div class="edge b" id="edgeB"></div>
+<div class="edge l" id="edgeL"></div>
+<div class="edge r" id="edgeR"></div>
+<div class="halo"></div>
+<div class="ring"><i></i></div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+(function () {
+"use strict";
+var isFile = location.protocol === "file:";
+if (!isFile) {
+var pn = location.pathname;
+if (pn !== "/" && pn !== "/index.html" && pn !== "/404.html") {
+location.replace("/#" + pn + location.search);
+return;
+}
+}
+var $ = function (id) { return document.getElementById(id); };
+var ed = $("note-editor"), host = $("hostDisplay"), pathInput = $("pathInput"),
+dot = $("dot"), addr = $("addr"), toast = $("toast"), wrap = $("wrap"), fx = $("fx");
+var PREFIX = "note-hehu-fun-", THEME_KEY = "note-hehu-fun-theme";
+var unsaved = false;
+var mq = matchMedia("(prefers-color-scheme: dark)");
+dot.addEventListener("click", function () {
+var cs = document.documentElement.style.colorScheme;
+var t = (cs ? cs === "dark" : mq.matches) ? "light" : "dark";
+document.documentElement.style.colorScheme = t;
+try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+});
+function norm(p) {
+p = (p || "").trim();
+if (p.charAt(0) !== "/") p = "/" + p;
+p = p.replace(/\/+$/, "");
+return p || "/";
+}
+function dec(p) {
+return (p || "").split("/").map(function (s) {
+if (!s) return s;
+try { return decodeURIComponent(s); } catch (e) { return s; }
+}).join("/");
+}
+function keyPath() {
+var h = location.hash ? location.hash.slice(1) : "";
+return norm(dec(h));
+}
+var cur = keyPath();
+host.textContent = (!isFile && location.host) ? location.host + "/#/" : "📄 /#/";
+pathInput.value = cur === "/" ? "" : cur.slice(1);
+function L(p) { return PREFIX + p; }
+var saveTimer = 0, toastTimer = 0, err = false;
+function renderDot() {
+dot.className = "dot" + (err ? " err" : "");
+}
+var hl = $("hl");
+function esc(s) {
+return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function sp(s) { return s.replace(/\t/g, "    "); }
+function renderText() {
+var ls = ed.value.split("\n"), s = "";
+for (var i = 0; i < ls.length; i++) s += "<div class=\"line\">" + esc(ls[i]).replace(/ /g, "<span class=\"sp\"> </span>") + "</div>";
+hl.innerHTML = s;
+}
+function scrollSync() {
+hl.scrollTop = ed.scrollTop;
+wrap.classList.toggle("scrolled", ed.scrollTop > 0);
+wrap.classList.toggle("more", ed.scrollTop + ed.clientHeight < ed.scrollHeight - 1);
+}
+function paint() {
+renderText();
+sizeRing();
+scrollSync();
+}
+ed.addEventListener("scroll", scrollSync);
+var compT = 0;
+ed.addEventListener("compositionstart", function () { wrap.classList.add("comp"); });
+ed.addEventListener("compositionend", function () {
+wrap.classList.remove("comp");
+compT = performance.now();
+paint();
+typeFx();
+});
+if (window.ResizeObserver) new ResizeObserver(paint).observe(ed);
+var edges = wrap.querySelectorAll(".edge");
+for (var ei = 0; ei < edges.length; ei++) {
+edges[ei].addEventListener("mousedown", function (e) { e.preventDefault(); });
+}
+$("edgeT").addEventListener("click", function () {
+ed.scrollTop = 0; scrollSync();
+});
+$("edgeB").addEventListener("click", function () {
+ed.scrollTop = ed.scrollHeight; scrollSync();
+});
+$("edgeR").addEventListener("click", function () {
+var off = wrap.classList.toggle("noring");
+try { localStorage.setItem(RING_KEY, off ? "0" : "1"); } catch (e) {}
+});
+$("edgeL").addEventListener("click", function () {
+wrap.classList.toggle("nohl");
+paint();
+});
+function saveNow() {
+clearTimeout(saveTimer);
+try { localStorage.setItem(L(cur), ed.value); err = false; } catch (e) { err = true; }
+unsaved = false;
+renderDot();
+}
+function load() {
+var v = "";
+try { v = localStorage.getItem(L(cur)) || ""; err = false; } catch (e) { err = true; }
+ed.value = sp(v);
+if (ed.value) ed.setSelectionRange(ed.value.length, ed.value.length);
+paint();
+unsaved = false;
+renderDot();
+}
+function expandTabs() {
+if (wrap.classList.contains("comp")) return;
+var v = ed.value;
+if (v.indexOf("\t") < 0) return;
+var a = ed.selectionStart, b = ed.selectionEnd;
+var before = v.slice(0, a).split("\t").length - 1;
+var inside = v.slice(a, b).split("\t").length - 1;
+ed.value = sp(v);
+ed.setSelectionRange(a + before * 3, b + before * 3 + inside * 3);
+}
+var RING_KEY = "note-hehu-fun-ring";
+if (localStorage.getItem(RING_KEY) === "0") wrap.classList.add("noring");
+var ringW = 0, ringH = 0;
+function sizeRing() {
+var w = wrap.offsetWidth, h = wrap.offsetHeight;
+if (!w || !h || (w === ringW && h === ringH)) return;
+ringW = w; ringH = h;
+wrap.style.setProperty("--d", Math.ceil(Math.sqrt(w * w + h * h)) + 8 + "px");
+}
+var ringAs = [], ringEls = wrap.querySelectorAll(".ring i");
+for (var ri = 0; ri < ringEls.length; ri++) {
+var al = ringEls[ri].getAnimations ? ringEls[ri].getAnimations() : [];
+for (var aj = 0; aj < al.length; aj++) ringAs.push(al[aj]);
+}
+function setRingRate(r) {
+for (var i = 0; i < ringAs.length; i++) ringAs[i].playbackRate = r;
+}
+var ringE = 0, ringLast = 0, ringRaf = 0, ringRate = 1;
+function ringFrame(t) {
+var dt = ringLast ? Math.min(t - ringLast, 100) : 16;
+ringLast = t;
+ringE *= Math.exp(-dt / 800);
+var target = Math.min(1 + Math.pow(Math.max(0, ringE - 6), 1.3) * 0.9, 10);
+ringRate += (target - ringRate) * (1 - Math.exp(-dt / 450));
+setRingRate(ringRate);
+if (ringE > 6.01 || Math.abs(ringRate - 1) > 0.005) {
+ringRaf = requestAnimationFrame(ringFrame);
+} else {
+ringE = 0; ringRaf = 0; ringLast = 0; ringRate = 1;
+setRingRate(1);
+}
+}
+function ringPulse() {
+ringE = Math.min(ringE + 1, 30);
+if (!ringRaf) { ringLast = 0; ringRaf = requestAnimationFrame(ringFrame); }
+}
+var FX_COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#32ade6", "#5856d6", "#af52de", "#ff2d55", "#fff"];
+var lastFx = 0, fxCombo = 0, AC = null, noise = null;
+function caretRect() {
+var pos = ed.selectionEnd || ed.selectionStart || 0;
+var lines = hl.children, acc = 0;
+for (var i = 0; i < lines.length; i++) {
+var el = lines[i], len = el.textContent.length;
+if (pos <= acc + len) {
+var col = pos - acc, w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), n, left = col;
+while ((n = w.nextNode())) {
+var l = n.nodeValue.length;
+if (left <= l) {
+var rg = document.createRange();
+rg.setStart(n, left);
+rg.collapse(true);
+var rc = rg.getBoundingClientRect();
+if (rc && rc.height) return rc;
+break;
+}
+left -= l;
+}
+var lr = el.getBoundingClientRect();
+return { left: lr.left, top: lr.top, height: lr.height || 30 };
+}
+acc += len + 1;
+}
+return null;
+}
+function clickSound(combo) {
+var C = window.AudioContext || window.webkitAudioContext;
+if (!C) return;
+try {
+if (!AC) {
+AC = new C();
+var L = AC.sampleRate * 0.05 | 0;
+noise = AC.createBuffer(1, L, AC.sampleRate);
+var d = noise.getChannelData(0);
+for (var i = 0; i < L; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / L) * (1 - i / L);
+}
+if (AC.state === "suspended") AC.resume();
+var t = AC.currentTime;
+var src = AC.createBufferSource(); src.buffer = noise;
+var bp = AC.createBiquadFilter(); bp.type = "bandpass";
+bp.frequency.value = 1900 + Math.random() * 800 + combo * 50; bp.Q.value = 1.1;
+var g = AC.createGain();
+g.gain.setValueAtTime(0.0001, t);
+g.gain.exponentialRampToValueAtTime(0.1 + Math.random() * 0.03, t + 0.003);
+g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+src.connect(bp); bp.connect(g); g.connect(AC.destination);
+src.start(t); src.stop(t + 0.07);
+var o = AC.createOscillator(); o.type = "sine";
+var f = 150 + Math.random() * 35 + combo * 7;
+o.frequency.setValueAtTime(f, t);
+o.frequency.exponentialRampToValueAtTime(f * 0.6, t + 0.045);
+var og = AC.createGain();
+og.gain.setValueAtTime(0.06, t);
+og.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+o.connect(og); og.connect(AC.destination);
+o.start(t); o.stop(t + 0.06);
+} catch (err) {}
+}
+function fxDone() { if (this.parentNode) this.parentNode.removeChild(this); }
+function typeFx(e) {
+if (wrap.classList.contains("noring") || wrap.classList.contains("comp")) return;
+var now = performance.now();
+fxCombo = now - lastFx < 420 ? Math.min(fxCombo + 1, 8) : 0;
+lastFx = now;
+var rc = caretRect();
+if (rc) {
+var wr = wrap.getBoundingClientRect();
+var x = Math.max(2, Math.min(wr.width - 3, rc.left - wr.left - 1));
+var y = Math.max(2, Math.min(wr.height - 3, rc.top - wr.top - 1 + (rc.height || 30) / 2));
+var n = 3 + fxCombo + (e && /Paste/.test(e.inputType || "") ? 5 : 0);
+while (fx.children.length > 70) fx.removeChild(fx.firstChild);
+for (var i = 0; i < n; i++) {
+var p = document.createElement("i");
+var ang = Math.random() * Math.PI * 2, d = 10 + Math.random() * 26;
+var tx = Math.cos(ang) * d, ty = Math.sin(ang) * d - 14;
+var size = (2 + Math.random() * 3).toFixed(1);
+p.style.cssText = "left:" + x.toFixed(1) + "px;top:" + y.toFixed(1) + "px;--x:" + tx.toFixed(1) + "px;--y:" + ty.toFixed(1) + "px;--c:" + FX_COLORS[(Math.random() * FX_COLORS.length) | 0] + ";--s:" + size + "px;--r:" + (Math.random() < 0.5 ? "50%" : "1px") + ";--t:" + ((Math.random() * 180 - 90) | 0) + "deg;animation-duration:" + (380 + Math.random() * 260 | 0) + "ms";
+p.addEventListener("animationend", fxDone);
+fx.appendChild(p);
+}
+}
+clickSound(fxCombo);
+}
+function onInput(e) {
+expandTabs();
+ringPulse();
+paint();
+if (e && performance.now() - compT > 80) typeFx(e);
+unsaved = true;
+clearTimeout(saveTimer);
+saveTimer = setTimeout(saveNow, 350);
+}
+function leave() {
+clearTimeout(saveTimer);
+if (unsaved) saveNow();
+}
+function enter() {
+load();
+}
+function setPath(raw) {
+var t = norm(dec((raw || "").trim().slice(0, 16)));
+if (t === cur) { ed.focus(); return; }
+leave();
+cur = t;
+pathInput.value = t === "/" ? "" : t.slice(1);
+if (t === "/") {
+if (location.hash) history.replaceState(null, "", location.pathname);
+} else {
+location.hash = t;
+}
+enter();
+}
+function onRoute() {
+var p = keyPath();
+if (p === cur) return;
+leave();
+cur = p;
+pathInput.value = p === "/" ? "" : p.slice(1);
+enter();
+}
+window.addEventListener("hashchange", onRoute);
+window.addEventListener("popstate", onRoute);
+pathInput.addEventListener("keydown", function (e) {
+if (e.key === "Enter") {
+e.preventDefault();
+setPath(pathInput.value);
+ed.focus();
+}
+});
+pathInput.addEventListener("focus", function () { pathInput.select(); });
+function fullUrl() {
+return location.origin + location.pathname + "#" + cur;
+}
+function showToast(t) {
+toast.textContent = t;
+toast.classList.add("show");
+clearTimeout(toastTimer);
+toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 1800);
+}
+function copy(t) {
+if (navigator.clipboard) navigator.clipboard.writeText(t).then(
+function () { showToast(t + " ✅"); },
+function () { showToast("❌"); }
+);
+else showToast("❌");
+}
+addr.addEventListener("click", function (e) {
+if (e.target === pathInput) return;
+copy(fullUrl());
+});
+ed.addEventListener("keydown", function (e) {
+if (e.key !== "Tab") return;
+e.preventDefault();
+var a = ed.selectionStart, b = ed.selectionEnd;
+ed.value = ed.value.slice(0, a) + "    " + ed.value.slice(b);
+ed.selectionStart = ed.selectionEnd = a + 4;
+onInput();
+});
+ed.addEventListener("input", onInput);
+window.addEventListener("blur", function () {
+if (unsaved) saveNow();
+});
+window.addEventListener("focus", load);
+document.addEventListener("visibilitychange", function () {
+if (document.hidden) {
+if (unsaved) saveNow();
+} else {
+load();
+}
+});
+window.addEventListener("beforeunload", function () {
+if (!unsaved) return;
+clearTimeout(saveTimer);
+try { localStorage.setItem(L(cur), ed.value); } catch (e) {}
+});
+function tick() {
+dot.title = new Date().toLocaleString();
+}
+tick();
+setInterval(tick, 1000);
+load();
+})();
+</script>
+<script>
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
 </html>

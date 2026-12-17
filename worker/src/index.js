@@ -18,21 +18,20 @@ export default {
     }
 
     const url = new URL(request.url);
-    const rawSid = url.pathname.slice(1);
-    const rawPath = url.searchParams.get("p");
+    const pagePath = url.searchParams.get("p");
 
-    if (rawPath === null) {
+    if (pagePath === null) {
       return corsify(new Response("missing path", { status: 400 }));
     }
 
-    // url.pathname 保留百分号编码 → 需要 decodeURIComponent
-    // url.searchParams.get("p") 已自动解码 → 直接用
-    const sid = decodeURIComponent(rawSid);
-    const pagePath = rawPath;
-    const key = sid + "::" + pagePath;
+    const key = pagePath;
 
     if (request.method === "PUT") {
       const body = await request.arrayBuffer();
+      const MAX_BYTES = 1024 * 1024; // 压缩后单条上限 1 MiB
+      if (body.byteLength > MAX_BYTES) {
+        return corsify(new Response("payload too large (max 1 MiB)", { status: 413 }));
+      }
       await env.SYNC.put(key, body);
       return corsify(new Response("ok", { status: 200 }));
     }
