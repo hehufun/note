@@ -1,50 +1,347 @@
-body{will-change:transform}
-body.hit{animation:hit .22s ease-out}
-@keyframes hit{0%,22%{transform:translate(0,0)}34%{transform:translate(var(--sa,3px),calc(var(--sa,3px) * -.6))}48%{transform:translate(calc(var(--sa,3px) * -.85),calc(var(--sa,3px) * .5))}62%{transform:translate(calc(var(--sa,3px) * .6),calc(var(--sa,3px) * -.35))}76%{transform:translate(calc(var(--sa,3px) * -.3),calc(var(--sa,3px) * .2))}100%{transform:translate(0,0)}}
-.ring{position:absolute;inset:-1px;z-index:6;padding:3px;border-radius:23px;corner-shape:superellipse(3);overflow:hidden;pointer-events:none;opacity:1;transition:opacity .25s;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;filter:saturate(1.5) brightness(1.2)}
-.halo{position:absolute;inset:-1px;z-index:1;border-radius:23px;corner-shape:superellipse(3);pointer-events:none;opacity:1;transition:opacity .25s;box-shadow:0 0 12px rgba(255,60,120,.5),0 0 28px rgba(0,229,255,.42),0 0 55px rgba(213,0,255,.34),0 0 90px rgba(255,234,0,.18);animation:breath 2.6s ease-in-out infinite}
-@keyframes breath{0%,100%{opacity:.55}50%{opacity:1}}
-.wrap.noring .ring,.wrap.noring .halo,.wrap.noring .fx,.wrap.noring .flash{opacity:0}
-.wrap.noring .halo{animation:none}
-.ring i{position:absolute;left:50%;top:50%;width:var(--d,150vmax);height:var(--d,150vmax);transform:translate(-50%,-50%) rotate(0deg);background:conic-gradient(from 0deg,#ff1744 0deg,#ff9100 28deg,#ffea00 52deg,#76ff03 84deg,#00e5ff 120deg,#2979ff 156deg,#d500f9 192deg,#ff007f 224deg,#ff3d00 256deg,#ffea00 284deg,#00e676 310deg,#00b0ff 334deg,#fff 350deg,#ff1744 360deg);animation:ringspin 6s linear infinite;will-change:transform}
-.ring b{position:absolute;left:50%;top:50%;width:var(--d,150vmax);height:var(--d,150vmax);transform:translate(-50%,-50%);background:conic-gradient(from 0deg,transparent 0deg 338deg,rgba(255,255,255,0) 340deg,#fff 354deg,rgba(255,255,255,0) 359deg,transparent 360deg);animation:glintspin 3s linear infinite;will-change:transform}
-@keyframes ringspin{to{transform:translate(-50%,-50%) rotate(360deg)}}
-@keyframes glintspin{to{transform:translate(-50%,-50%) rotate(360deg)}}
-.fx{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none;border-radius:21px;corner-shape:superellipse(3);opacity:1;transition:opacity .2s}
-.fx i{position:absolute;display:block;width:var(--s,4px);height:var(--s,4px);border-radius:var(--r,50%);background:var(--c,#fff);font-size:var(--fs,0);line-height:1;text-align:center;color:#fff;opacity:0;transform:translate(-50%,-50%);animation:fxpop .5s cubic-bezier(.2,.65,.3,1) forwards;will-change:transform,opacity}
-@keyframes fxpop{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}65%{opacity:.9}100%{opacity:0;transform:translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 10px)) scale(.15) rotate(var(--t))}}
-.fx i.del{--c:#ff453a;height:var(--s,8px);width:calc(var(--s,8px) * var(--asp,2.6));border-radius:1px;transform:translate(-50%,-50%) rotate(var(--t))}
-@keyframes fxshard{0%{opacity:1;transform:translate(-50%,-50%) rotate(var(--t)) scale(1)}100%{opacity:0;transform:translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 26px)) rotate(calc(var(--t) + var(--spin,180deg))) scale(.2)}}
-.flash{position:absolute;inset:0;z-index:4;pointer-events:none;border-radius:21px;corner-shape:superellipse(3);opacity:0;background:var(--fc,#fff)}
-body.hit .flash{animation:flashpop .22s ease-out}
-@keyframes flashpop{0%{opacity:.5}100%{opacity:0}}
-body.hit.del .flash{--fc:#ff453a}
-body.hit.paste .flash{--fc:#32ade6}
-body.hit.enter .flash{--fc:#bf5af2;animation-duration:.32s}
-body.hit .wrap{animation:squash .18s ease-out}
-@keyframes squash{0%{transform:scale(1)}30%{transform:scale(1.015,.985)}100%{transform:scale(1)}}
-.blast{position:fixed;inset:0;z-index:90;pointer-events:none;display:none;place-items:center;overflow:hidden}
-.blast.on{display:grid}
-.blast .sheet{position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,rgba(255,255,255,.96),rgba(255,45,85,.55) 38%,rgba(120,0,255,.3) 56%,transparent 76%);opacity:0}
-.blast .rays{position:absolute;left:50%;top:50%;width:150vmax;height:150vmax;margin:-75vmax;background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.9) 0deg 4deg,transparent 4deg 16deg);-webkit-mask:radial-gradient(circle,transparent 8%,#000 45%,transparent 72%);mask:radial-gradient(circle,transparent 8%,#000 45%,transparent 72%);transform:translate(-50%,-50%) scale(0) rotate(0);opacity:0}
-.blast .wave{position:absolute;left:50%;top:50%;width:12vmin;height:12vmin;margin:-6vmin;border-radius:50%;transform:scale(0);opacity:0}
-.blast .w1{border:4px solid #fff;box-shadow:0 0 40px #ff2d55,0 0 80px #00e5ff,inset 0 0 40px #ffea00}
-.blast .w2{border:3px solid #ffea00;box-shadow:0 0 50px #ff9100,inset 0 0 30px #ff2d55}
-.blast .w3{border:2px solid #00e5ff;box-shadow:0 0 60px #d500f9}
-.blast .core{grid-area:1/1;font-size:clamp(110px,32vmin,440px);line-height:1;filter:drop-shadow(0 0 30px #ff2d55) drop-shadow(0 0 60px #ffea00);transform:scale(0) rotate(-30deg);opacity:0}
-.blast .core.c2{font-size:clamp(60px,18vmin,240px);filter:drop-shadow(0 0 24px #ff9100);transform:scale(0) rotate(30deg)}
-.blast i{position:absolute;left:50%;top:50%;width:var(--s,12px);height:var(--s,12px);background:var(--c,#fff);border-radius:var(--r,50%);font-size:var(--fs,0);line-height:1;text-align:center;transform:translate(-50%,-50%);opacity:0}
-.blast.on .sheet{animation:blastflash .5s ease-out forwards}
-.blast.on .rays{animation:blastrays .95s cubic-bezier(.1,.6,.2,1) forwards}
-.blast.on .w1{animation:blastwave .85s cubic-bezier(.1,.6,.2,1) forwards}
-.blast.on .w2{animation:blastwave 1s cubic-bezier(.1,.6,.2,1) .07s forwards}
-.blast.on .w3{animation:blastwave 1.1s cubic-bezier(.1,.6,.2,1) .14s forwards}
-.blast.on .core{animation:blastcore .95s cubic-bezier(.2,1.2,.3,1) forwards}
-.blast.on .core.c2{animation:blastcore2 .95s cubic-bezier(.2,1.2,.3,1) forwards}
-.blast.on i{animation:blastdust 1s cubic-bezier(.1,.6,.2,1) forwards}
-@keyframes blastflash{0%{opacity:1}45%{opacity:.5}70%{opacity:.7}100%{opacity:0}}
-@keyframes blastrays{0%{transform:translate(-50%,-50%) scale(0) rotate(0);opacity:1}100%{transform:translate(-50%,-50%) scale(1) rotate(40deg);opacity:0}}
-@keyframes blastwave{0%{transform:scale(0);opacity:1}100%{transform:scale(40);opacity:0}}
-@keyframes blastcore{0%{transform:scale(0) rotate(-30deg);opacity:0}22%{transform:scale(1.35) rotate(10deg);opacity:1}60%{transform:scale(1.1) rotate(0);opacity:1}100%{transform:scale(1.8) rotate(0);opacity:0}}
-@keyframes blastcore2{0%{transform:scale(0) rotate(30deg);opacity:0}26%{transform:scale(1.2) rotate(-12deg);opacity:.95}64%{transform:scale(.95) rotate(0);opacity:.9}100%{transform:scale(1.5) rotate(0);opacity:0}}
-@keyframes blastdust{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 40px)) scale(.2) rotate(var(--t))}}
+/* 特效样式：抖动/闪动由 body 的 class 分级驱动，动画全在 CSS */
+
+body {
+  will-change: transform;
+}
+
+/* Lv2 够快：页面颤抖 */
+body.hit.fast {
+  --q: calc(var(--sa, 3px) * .42);
+  animation: quiver .4s linear;
+}
+
+@keyframes quiver {
+  0%, 100% { transform: translate(0, 0); }
+  7%  { transform: translate(var(--q), calc(var(--q) * -.6)); }
+  14% { transform: translate(calc(var(--q) * -.85), calc(var(--q) * .5)); }
+  21% { transform: translate(calc(var(--q) * .7), calc(var(--q) * -.45)); }
+  28% { transform: translate(calc(var(--q) * -.6), calc(var(--q) * .65)); }
+  35% { transform: translate(calc(var(--q) * .5), calc(var(--q) * -.55)); }
+  42% { transform: translate(calc(var(--q) * -.45), calc(var(--q) * .4)); }
+  49% { transform: translate(calc(var(--q) * .4), calc(var(--q) * -.5)); }
+  56% { transform: translate(calc(var(--q) * -.32), calc(var(--q) * .35)); }
+  63% { transform: translate(calc(var(--q) * .26), calc(var(--q) * -.3)); }
+  70% { transform: translate(calc(var(--q) * -.2), calc(var(--q) * .22)); }
+  77% { transform: translate(calc(var(--q) * .15), calc(var(--q) * -.16)); }
+  84% { transform: translate(calc(var(--q) * -.1), calc(var(--q) * .1)); }
+  91% { transform: translate(calc(var(--q) * .06), calc(var(--q) * -.05)); }
+}
+
+/* 跑马灯：彩虹层 + 白色高光拖尾，转速由 JS 设 playbackRate */
+.ring {
+  position: absolute;
+  inset: -1px;
+  z-index: 6;
+  padding: 3px;
+  border-radius: 23px;
+  corner-shape: superellipse(3);
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity .25s;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  filter: saturate(1.5) brightness(1.2);
+}
+
+.halo {
+  position: absolute;
+  inset: -1px;
+  z-index: 1;
+  border-radius: 23px;
+  corner-shape: superellipse(3);
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity .25s;
+  box-shadow: 0 0 12px rgba(255,60,120,.5), 0 0 28px rgba(0,229,255,.42), 0 0 55px rgba(213,0,255,.34), 0 0 90px rgba(255,234,0,.18);
+  animation: breath 2.6s ease-in-out infinite;
+}
+
+@keyframes breath {
+  0%, 100% { opacity: .55; }
+  50% { opacity: 1; }
+}
+
+/* 特效总开关关闭时隐藏 */
+.wrap.noring .ring,
+.wrap.noring .halo,
+.wrap.noring .fx,
+.wrap.noring .flash {
+  opacity: 0;
+}
+
+.wrap.noring .halo {
+  animation: none;
+}
+
+.ring i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--d, 150vmax);
+  height: var(--d, 150vmax);
+  transform: translate(-50%, -50%) rotate(0deg);
+  background: conic-gradient(from 0deg,#ff1744 0deg,#ff9100 28deg,#ffea00 52deg,#76ff03 84deg,#00e5ff 120deg,#2979ff 156deg,#d500f9 192deg,#ff007f 224deg,#ff3d00 256deg,#ffea00 284deg,#00e676 310deg,#00b0ff 334deg,#fff 350deg,#ff1744 360deg);
+  animation: ringspin 6s linear infinite;
+  will-change: transform;
+}
+
+.ring b {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--d, 150vmax);
+  height: var(--d, 150vmax);
+  transform: translate(-50%, -50%);
+  background: conic-gradient(from 0deg,transparent 0deg 338deg,rgba(255,255,255,0) 340deg,#fff 354deg,rgba(255,255,255,0) 359deg,transparent 360deg);
+  animation: glintspin 3s linear infinite;
+  will-change: transform;
+}
+
+@keyframes ringspin {
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes glintspin {
+  to { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+/* 打字粒子 */
+.fx {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: 21px;
+  corner-shape: superellipse(3);
+  opacity: 1;
+  transition: opacity .2s;
+}
+
+.fx i {
+  position: absolute;
+  display: block;
+  width: var(--s, 4px);
+  height: var(--s, 4px);
+  border-radius: var(--r, 50%);
+  background: var(--c, #fff);
+  font-size: var(--fs, 0);
+  line-height: 1;
+  text-align: center;
+  color: #fff;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  animation: fxpop .5s cubic-bezier(.2,.65,.3,1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes fxpop {
+  0%   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  65%  { opacity: .9; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 10px)) scale(.15) rotate(var(--t)); }
+}
+
+/* 删除碎片：长条旋转散落下坠 */
+.fx i.del {
+  --c: #ff453a;
+  height: var(--s, 8px);
+  width: calc(var(--s, 8px) * var(--asp, 2.6));
+  border-radius: 1px;
+  transform: translate(-50%, -50%) rotate(var(--t));
+}
+
+@keyframes fxshard {
+  0%   { opacity: 1; transform: translate(-50%, -50%) rotate(var(--t)) scale(1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 26px)) rotate(calc(var(--t) + var(--spin,180deg))) scale(.2); }
+}
+
+/* 闪动：仅连击（.combo）触发；回车连击改为炫彩 */
+.flash {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: 21px;
+  corner-shape: superellipse(3);
+  opacity: 0;
+  background: var(--fc, #fff);
+}
+
+body.hit.combo .flash {
+  animation: flashpop .22s ease-out;
+}
+
+@keyframes flashpop {
+  0%   { opacity: .5; }
+  100% { opacity: 0; }
+}
+
+body.hit.del .flash {
+  --fc: #ff453a;
+}
+
+body.hit.paste .flash {
+  --fc: #32ade6;
+}
+
+body.hit.combo.enter .flash {
+  background: conic-gradient(from 0deg,#ff1744,#ff9100,#ffea00,#76ff03,#00e5ff,#2979ff,#d500f9,#ff007f,#ff1744);
+  animation: flashrainbow .42s ease-out;
+}
+
+@keyframes flashrainbow {
+  0%   { opacity: .8; filter: hue-rotate(0deg); }
+  100% { opacity: 0; filter: hue-rotate(120deg); }
+}
+
+/* Lv1 连击：输入区域挤压 */
+body.hit.combo .wrap {
+  animation: squash .18s ease-out;
+}
+
+@keyframes squash {
+  0%   { transform: scale(1); }
+  30%  { transform: scale(1.015,.985); }
+  100% { transform: scale(1); }
+}
+
+/* 删空全文：全屏爆炸 */
+.blast {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  display: none;
+  place-items: center;
+  overflow: hidden;
+}
+
+.blast.on {
+  display: grid;
+}
+
+.blast .sheet {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 50%,rgba(255,255,255,.96),rgba(255,45,85,.55) 38%,rgba(120,0,255,.3) 56%,transparent 76%);
+  opacity: 0;
+}
+
+.blast .rays {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 150vmax;
+  height: 150vmax;
+  margin: -75vmax;
+  background: repeating-conic-gradient(from 0deg,rgba(255,255,255,.9) 0deg 4deg,transparent 4deg 16deg);
+  -webkit-mask: radial-gradient(circle,transparent 8%,#000 45%,transparent 72%);
+  mask: radial-gradient(circle,transparent 8%,#000 45%,transparent 72%);
+  transform: translate(-50%, -50%) scale(0) rotate(0);
+  opacity: 0;
+}
+
+.blast .wave {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12vmin;
+  height: 12vmin;
+  margin: -6vmin;
+  border-radius: 50%;
+  transform: scale(0);
+  opacity: 0;
+}
+
+.blast .w1 {
+  border: 4px solid #fff;
+  box-shadow: 0 0 40px #ff2d55, 0 0 80px #00e5ff, inset 0 0 40px #ffea00;
+}
+
+.blast .w2 {
+  border: 3px solid #ffea00;
+  box-shadow: 0 0 50px #ff9100, inset 0 0 30px #ff2d55;
+}
+
+.blast .w3 {
+  border: 2px solid #00e5ff;
+  box-shadow: 0 0 60px #d500f9;
+}
+
+.blast .core {
+  grid-area: 1/1;
+  font-size: clamp(110px,32vmin,440px);
+  line-height: 1;
+  filter: drop-shadow(0 0 30px #ff2d55) drop-shadow(0 0 60px #ffea00);
+  transform: scale(0) rotate(-30deg);
+  opacity: 0;
+}
+
+.blast .core.c2 {
+  font-size: clamp(60px,18vmin,240px);
+  filter: drop-shadow(0 0 24px #ff9100);
+  transform: scale(0) rotate(30deg);
+}
+
+.blast i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--s, 12px);
+  height: var(--s, 12px);
+  background: var(--c, #fff);
+  border-radius: var(--r, 50%);
+  font-size: var(--fs, 0);
+  line-height: 1;
+  text-align: center;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+}
+
+.blast.on .sheet    { animation: blastflash .5s ease-out forwards; }
+.blast.on .rays     { animation: blastrays .95s cubic-bezier(.1,.6,.2,1) forwards; }
+.blast.on .w1       { animation: blastwave .85s cubic-bezier(.1,.6,.2,1) forwards; }
+.blast.on .w2       { animation: blastwave 1s cubic-bezier(.1,.6,.2,1) .07s forwards; }
+.blast.on .w3       { animation: blastwave 1.1s cubic-bezier(.1,.6,.2,1) .14s forwards; }
+.blast.on .core     { animation: blastcore .95s cubic-bezier(.2,1.2,.3,1) forwards; }
+.blast.on .core.c2  { animation: blastcore2 .95s cubic-bezier(.2,1.2,.3,1) forwards; }
+.blast.on i         { animation: blastdust 1s cubic-bezier(.1,.6,.2,1) forwards; }
+
+@keyframes blastflash {
+  0%   { opacity: 1; }
+  45%  { opacity: .5; }
+  70%  { opacity: .7; }
+  100% { opacity: 0; }
+}
+
+@keyframes blastrays {
+  0%   { transform: translate(-50%, -50%) scale(0) rotate(0); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1) rotate(40deg); opacity: 0; }
+}
+
+@keyframes blastwave {
+  0%   { transform: scale(0); opacity: 1; }
+  100% { transform: scale(40); opacity: 0; }
+}
+
+@keyframes blastcore {
+  0%   { transform: scale(0) rotate(-30deg); opacity: 0; }
+  22%  { transform: scale(1.35) rotate(10deg); opacity: 1; }
+  60%  { transform: scale(1.1) rotate(0); opacity: 1; }
+  100% { transform: scale(1.8) rotate(0); opacity: 0; }
+}
+
+@keyframes blastcore2 {
+  0%   { transform: scale(0) rotate(30deg); opacity: 0; }
+  26%  { transform: scale(1.2) rotate(-12deg); opacity: .95; }
+  64%  { transform: scale(.95) rotate(0); opacity: .9; }
+  100% { transform: scale(1.5) rotate(0); opacity: 0; }
+}
+
+@keyframes blastdust {
+  0%   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 40px)) scale(.2) rotate(var(--t)); }
+}

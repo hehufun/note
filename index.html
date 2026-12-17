@@ -10,53 +10,378 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png" />
 <link rel="manifest" href="manifest.webmanifest" />
 <title>📝</title>
-<script>(function(){try{var t=localStorage.getItem("note-hehu-fun-theme");if(t)document.documentElement.style.colorScheme=t}catch(e){}})()</script>
+<script>
+(function () {
+  // 主题必须在首帧前同步应用，避免闪白
+  try {
+    var t = localStorage.getItem("note-hehu-fun-theme");
+    if (t) document.documentElement.style.colorScheme = t;
+  } catch (e) {}
+})();
+</script>
 <style>
-*{margin:0;padding:0;box-sizing:border-box}
-:root{color-scheme:light dark;font:14px/1.6 system-ui,-apple-system,sans-serif}
-html,body{height:100vh;height:100dvh}
-body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:CanvasText;padding:calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))}
-.top{user-select:none;display:flex;align-items:center;gap:4px;padding-bottom:8px;border-bottom:1px solid color-mix(in srgb,CanvasText 15%,transparent);color:GrayText}
-.addr{display:flex;align-items:center;gap:6px;min-width:0;flex:1;overflow:hidden;cursor:pointer}
-.host{white-space:nowrap;flex-shrink:0}
-.path{flex:1;min-width:0;border:0;outline:0;background:none;color:CanvasText;font:inherit;padding:0;cursor:text;text-overflow:ellipsis}
-.dot{flex-shrink:0;width:24px;height:24px;margin:-6px 0 -6px -8px;border:0;background:0;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.dot::before{content:"";width:8px;height:8px;border-radius:50%;background:#4caf50;box-shadow:0 0 5px #4caf50aa;transition:background .2s,box-shadow .2s}
-.dot.err::before{background:#e24b4a;box-shadow:0 0 5px #e24b4aaa}
-.wrap{position:relative;flex:1;min-height:0;margin:10px 0 4px;border:1px solid color-mix(in srgb,CanvasText 18%,transparent);border-radius:22px;corner-shape:superellipse(3);background-color:Field;box-shadow:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)),0 10px 26px -10px light-dark(rgba(0,0,0,.18),rgba(0,0,0,.75));transition:border-color .15s,box-shadow .15s}
-.wrap:focus-within{border-color:color-mix(in srgb,CanvasText 40%,transparent);box-shadow:0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)),0 14px 32px -10px light-dark(rgba(0,0,0,.24),rgba(0,0,0,.9))}
-.hl,#note-editor{padding:14px 18px 14px 56px;padding-bottom:30px;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;tab-size:4;font:14px/30px "Sarasa Mono SC","Sarasa Term SC","Noto Sans Mono CJK SC",Consolas,"SF Mono",Menlo,"Microsoft YaHei","PingFang SC",monospace}
-.hl{position:absolute;inset:0;z-index:2;margin:0;overflow:hidden;pointer-events:none;color:FieldText;counter-reset:ln}
-.hl .line{position:relative;min-height:30px}
-.hl .line::before{counter-increment:ln;content:counter(ln);position:absolute;left:-56px;top:0;width:42px;height:30px;padding-right:8px;box-sizing:border-box;text-align:right;font:12px/30px ui-monospace,"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;color:GrayText;-webkit-text-fill-color:GrayText;opacity:.82;font-variant-numeric:tabular-nums}
-.hl .sp{position:relative}
-.hl .sp::before{content:"·";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:1;color:GrayText;-webkit-text-fill-color:GrayText;opacity:.55}
-#note-editor{position:relative;z-index:3;width:100%;height:100%;border:0;outline:0;resize:none;background:none;color:transparent;caret-color:FieldText;scrollbar-width:none;cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ctext y='28' font-size='26'%3E%E2%9C%8D%EF%B8%8F%3C/text%3E%3C/svg%3E") 4 28,text}
-.wrap.comp #note-editor{color:FieldText}
-.wrap.comp .hl .line{color:transparent}
-#note-editor::placeholder{color:GrayText;opacity:.55}
-#note-editor::-webkit-scrollbar{display:none}
-.fade{position:absolute;left:0;right:0;height:54px;pointer-events:none;z-index:4}
-.fade.t{top:0;border-radius:21px 21px 0 0;corner-shape:superellipse(3);background:linear-gradient(Field,transparent);opacity:0;transition:opacity .2s}
-.wrap.scrolled .fade.t{opacity:1}
-.fade.b{bottom:0;border-radius:0 0 21px 21px;corner-shape:superellipse(3);background:linear-gradient(transparent,Field);opacity:0;transition:opacity .2s}
-.wrap.more .fade.b{opacity:1}
-.edge{position:absolute;z-index:5;cursor:pointer}
-.edge.t{top:-8px;left:0;right:0;height:22px}
-.edge.b{bottom:-6px;left:0;right:0;height:20px}
-.edge.l{left:-6px;top:0;bottom:0;width:62px}
-.edge.r{right:-6px;top:0;bottom:0;width:24px}
-.edge::before{content:"";position:absolute;opacity:0;pointer-events:none;transition:opacity .18s;background:linear-gradient(var(--g,180deg),color-mix(in srgb,#99cc99 24%,transparent),color-mix(in srgb,#99cc99 11%,transparent) 34%,color-mix(in srgb,#99cc99 3%,transparent) 66%,transparent)}
-.edge:hover::before{opacity:1}
-.edge.t::before{left:0;right:0;top:8px;height:48px;border-radius:21px 21px 0 0;corner-shape:superellipse(3)}
-.edge.b::before{--g:0deg;left:0;right:0;bottom:6px;height:48px;border-radius:0 0 21px 21px;corner-shape:superellipse(3)}
-.edge.l::before{--g:90deg;top:0;bottom:0;left:6px;width:56px;border-radius:21px 0 0 21px;corner-shape:superellipse(3)}
-.edge.r::before{--g:270deg;top:0;bottom:0;right:6px;width:44px;border-radius:0 21px 21px 0;corner-shape:superellipse(3)}
-.wrap.nohl .edge.l{width:24px}
-.wrap.nohl .hl,.wrap.nohl #note-editor{padding-left:18px}
-.wrap.nohl .hl .line::before{display:none}
-.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,8px);background:CanvasText;color:Canvas;padding:6px 12px;border-radius:8px;font-size:12px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50;max-width:90vw;word-break:break-all;text-align:center}
-.toast.show{opacity:.92;transform:translate(-50%,0)}
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+:root {
+  color-scheme: light dark;
+  font: 14px/1.6 system-ui,-apple-system,sans-serif;
+}
+
+html, body {
+  height: 100vh;
+  height: 100dvh;
+}
+
+body {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: Canvas;
+  color: CanvasText;
+  padding: calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+}
+
+.top {
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb,CanvasText 15%,transparent);
+  color: GrayText;
+}
+
+.addr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.host {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.path {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: CanvasText;
+  font: inherit;
+  padding: 0;
+  cursor: text;
+  text-overflow: ellipsis;
+}
+
+.dot {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin: -6px 0 -6px -8px;
+  border: 0;
+  background: 0;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dot::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4caf50;
+  box-shadow: 0 0 5px #4caf50aa;
+  transition: background .2s, box-shadow .2s;
+}
+
+.dot.err::before {
+  background: #e24b4a;
+  box-shadow: 0 0 5px #e24b4aaa;
+}
+
+.wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 10px 0 4px;
+  border: 1px solid color-mix(in srgb,CanvasText 18%,transparent);
+  border-radius: 22px;
+  corner-shape: superellipse(3);
+  background-color: Field;
+  box-shadow: 0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)), 0 10px 26px -10px light-dark(rgba(0,0,0,.18),rgba(0,0,0,.75));
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.wrap:focus-within {
+  border-color: color-mix(in srgb,CanvasText 40%,transparent);
+  box-shadow: 0 1px 2px light-dark(rgba(0,0,0,.06),rgba(0,0,0,.5)), 0 14px 32px -10px light-dark(rgba(0,0,0,.24),rgba(0,0,0,.9));
+}
+
+/* 镜像层与 textarea 共用字体/内边距；底部留一行让末行落在最后 */
+.hl, #note-editor {
+  padding: 14px 18px 14px 56px;
+  padding-bottom: 30px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  tab-size: 4;
+  font: 14px/30px "Sarasa Mono SC","Sarasa Term SC","Noto Sans Mono CJK SC",Consolas,"SF Mono",Menlo,"Microsoft YaHei","PingFang SC",monospace;
+}
+
+.hl {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  margin: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: FieldText;
+  counter-reset: ln;
+}
+
+.hl .line {
+  position: relative;
+  min-height: 30px;
+}
+
+/* 行号：用系统 GrayText 保证 iOS 可见 */
+.hl .line::before {
+  counter-increment: ln;
+  content: counter(ln);
+  position: absolute;
+  left: -56px;
+  top: 0;
+  width: 42px;
+  height: 30px;
+  padding-right: 8px;
+  box-sizing: border-box;
+  text-align: right;
+  font: 12px/30px ui-monospace,"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;
+  color: GrayText;
+  -webkit-text-fill-color: GrayText;
+  opacity: .82;
+  font-variant-numeric: tabular-nums;
+}
+
+.hl .sp {
+  position: relative;
+}
+
+.hl .sp::before {
+  content: "·";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%,-50%);
+  line-height: 1;
+  color: GrayText;
+  -webkit-text-fill-color: GrayText;
+  opacity: .55;
+}
+
+#note-editor {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: transparent;
+  caret-color: FieldText;
+  scrollbar-width: none;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ctext y='28' font-size='26'%3E%E2%9C%8D%EF%B8%8F%3C/text%3E%3C/svg%3E") 4 28,text;
+}
+
+/* 输入法合成期间显示真实文字，隐藏镜像 */
+.wrap.comp #note-editor {
+  color: FieldText;
+}
+
+.wrap.comp .hl .line {
+  color: transparent;
+}
+
+#note-editor::placeholder {
+  color: GrayText;
+  opacity: .55;
+}
+
+#note-editor::-webkit-scrollbar {
+  display: none;
+}
+
+.fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 54px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.fade.t {
+  top: 0;
+  border-radius: 21px 21px 0 0;
+  corner-shape: superellipse(3);
+  background: linear-gradient(Field,transparent);
+  opacity: 0;
+  transition: opacity .2s;
+}
+
+.wrap.scrolled .fade.t {
+  opacity: 1;
+}
+
+.fade.b {
+  bottom: 0;
+  border-radius: 0 0 21px 21px;
+  corner-shape: superellipse(3);
+  background: linear-gradient(transparent,Field);
+  opacity: 0;
+  transition: opacity .2s;
+}
+
+.wrap.more .fade.b {
+  opacity: 1;
+}
+
+/* 四边热区：上滚顶 / 下滚底 / 左切行号 / 右切特效 */
+.edge {
+  position: absolute;
+  z-index: 5;
+  cursor: pointer;
+}
+
+.edge.t {
+  top: -8px;
+  left: 0;
+  right: 0;
+  height: 22px;
+}
+
+.edge.b {
+  bottom: -6px;
+  left: 0;
+  right: 0;
+  height: 20px;
+}
+
+.edge.l {
+  left: -6px;
+  top: 0;
+  bottom: 0;
+  width: 62px;
+}
+
+.edge.r {
+  right: -6px;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+}
+
+.edge::before {
+  content: "";
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s;
+  background: linear-gradient(var(--g,180deg),color-mix(in srgb,#99cc99 24%,transparent),color-mix(in srgb,#99cc99 11%,transparent) 34%,color-mix(in srgb,#99cc99 3%,transparent) 66%,transparent);
+}
+
+.edge:hover::before {
+  opacity: 1;
+}
+
+.edge.t::before {
+  left: 0;
+  right: 0;
+  top: 8px;
+  height: 48px;
+  border-radius: 21px 21px 0 0;
+  corner-shape: superellipse(3);
+}
+
+.edge.b::before {
+  --g: 0deg;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  height: 48px;
+  border-radius: 0 0 21px 21px;
+  corner-shape: superellipse(3);
+}
+
+.edge.l::before {
+  --g: 90deg;
+  top: 0;
+  bottom: 0;
+  left: 6px;
+  width: 56px;
+  border-radius: 21px 0 0 21px;
+  corner-shape: superellipse(3);
+}
+
+.edge.r::before {
+  --g: 270deg;
+  top: 0;
+  bottom: 0;
+  right: 6px;
+  width: 44px;
+  border-radius: 0 21px 21px 0;
+  corner-shape: superellipse(3);
+}
+
+.wrap.nohl .edge.l {
+  width: 24px;
+}
+
+.wrap.nohl .hl,
+.wrap.nohl #note-editor {
+  padding-left: 18px;
+}
+
+.wrap.nohl .hl .line::before {
+  display: none;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translate(-50%,8px);
+  background: CanvasText;
+  color: Canvas;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s, transform .2s;
+  z-index: 50;
+  max-width: 90vw;
+  word-break: break-all;
+  text-align: center;
+}
+
+.toast.show {
+  opacity: .92;
+  transform: translate(-50%,0);
+}
 </style>
 </head>
 <body>
@@ -80,248 +405,369 @@ body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:
 <div class="toast" id="toast"></div>
 <script>
 (function () {
-"use strict";
-var isFile = location.protocol === "file:";
-if (!isFile) {
-var pn = location.pathname;
-if (pn !== "/" && pn !== "/index.html" && pn !== "/404.html") {
-location.replace("/#" + pn + location.search);
-return;
-}
-}
-var $ = function (id) { return document.getElementById(id); };
-var ed = $("note-editor"), host = $("hostDisplay"), pathInput = $("pathInput"),
-dot = $("dot"), addr = $("addr"), toast = $("toast"), wrap = $("wrap");
-var PREFIX = "note-hehu-fun-", THEME_KEY = "note-hehu-fun-theme";
-var unsaved = false;
-var mq = matchMedia("(prefers-color-scheme: dark)");
-dot.addEventListener("click", function () {
-var cs = document.documentElement.style.colorScheme;
-var t = (cs ? cs === "dark" : mq.matches) ? "light" : "dark";
-document.documentElement.style.colorScheme = t;
-try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
-});
-function norm(p) {
-p = (p || "").trim();
-if (p.charAt(0) !== "/") p = "/" + p;
-p = p.replace(/\/+$/, "");
-return p || "/";
-}
-function dec(p) {
-return (p || "").split("/").map(function (s) {
-if (!s) return s;
-try { return decodeURIComponent(s); } catch (e) { return s; }
-}).join("/");
-}
-function keyPath() {
-var h = location.hash ? location.hash.slice(1) : "";
-return norm(dec(h));
-}
-var cur = keyPath();
-host.textContent = (!isFile && location.host) ? location.host + "/#/" : "📄 /#/";
-pathInput.value = cur === "/" ? "" : cur.slice(1);
-function L(p) { return PREFIX + p; }
-var saveTimer = 0, toastTimer = 0, err = false;
-function renderDot() {
-dot.className = "dot" + (err ? " err" : "");
-}
-var hl = $("hl");
-function esc(s) {
-return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-function sp(s) { return s.replace(/\t/g, "    "); }
-function renderText() {
-var ls = ed.value.split("\n"), s = "";
-for (var i = 0; i < ls.length; i++) s += "<div class=\"line\">" + esc(ls[i]).replace(/ /g, "<span class=\"sp\"> </span>") + "</div>";
-hl.innerHTML = s;
-}
-function scrollSync() {
-hl.scrollTop = ed.scrollTop;
-wrap.classList.toggle("scrolled", ed.scrollTop > 0);
-wrap.classList.toggle("more", ed.scrollTop + ed.clientHeight < ed.scrollHeight - 1);
-}
-function paint() {
-renderText();
-if (window.noteFx) window.noteFx.size();
-scrollSync();
-}
-ed.addEventListener("scroll", scrollSync);
-var compT = 0, imeLen = 0;
-ed.addEventListener("compositionstart", function () { wrap.classList.add("comp"); imeLen = 0; });
-ed.addEventListener("compositionupdate", function (e) {
-var d = e.data || "";
-var back = d.length < imeLen;
-imeLen = d.length;
-if (window.noteFx) window.noteFx.type({ inputType: back ? "deleteContentBackward" : "insertText" });
-});
-ed.addEventListener("compositionend", function () {
-wrap.classList.remove("comp");
-compT = performance.now();
-paint();
-if (window.noteFx) window.noteFx.type();
-});
-if (window.ResizeObserver) new ResizeObserver(paint).observe(ed);
-var edges = wrap.querySelectorAll(".edge");
-for (var ei = 0; ei < edges.length; ei++) {
-edges[ei].addEventListener("mousedown", function (e) { e.preventDefault(); });
-}
-$("edgeT").addEventListener("click", function () {
-ed.scrollTop = 0; scrollSync();
-});
-$("edgeB").addEventListener("click", function () {
-ed.scrollTop = ed.scrollHeight; scrollSync();
-});
-$("edgeR").addEventListener("click", function () {
-var off = wrap.classList.toggle("noring");
-try { localStorage.setItem(RING_KEY, off ? "0" : "1"); } catch (e) {}
-});
-$("edgeL").addEventListener("click", function () {
-var hidden = wrap.classList.toggle("nohl");
-try { localStorage.setItem(NOHL_KEY, hidden ? "0" : "1"); } catch (e) {}
-paint();
-});
-function saveNow() {
-clearTimeout(saveTimer);
-try { localStorage.setItem(L(cur), ed.value); err = false; } catch (e) { err = true; }
-unsaved = false;
-renderDot();
-}
-function load() {
-var v = "";
-document.title = cur === "/" ? "📝" : cur.slice(1);
-try { v = localStorage.getItem(L(cur)) || ""; err = false; } catch (e) { err = true; }
-ed.value = sp(v);
-if (ed.value) ed.setSelectionRange(ed.value.length, ed.value.length);
-paint();
-unsaved = false;
-renderDot();
-}
-function expandTabs() {
-if (wrap.classList.contains("comp")) return;
-var v = ed.value;
-if (v.indexOf("\t") < 0) return;
-var a = ed.selectionStart, b = ed.selectionEnd;
-var before = v.slice(0, a).split("\t").length - 1;
-var inside = v.slice(a, b).split("\t").length - 1;
-ed.value = sp(v);
-ed.setSelectionRange(a + before * 3, b + before * 3 + inside * 3);
-}
-var RING_KEY = "note-hehu-fun-ring", NOHL_KEY = "note-hehu-fun-nohl";
-if (localStorage.getItem(RING_KEY) !== "1") wrap.classList.add("noring");
-if (localStorage.getItem(NOHL_KEY) === "1") wrap.classList.remove("nohl");
-function onInput(e) {
-expandTabs();
-if (window.noteFx) window.noteFx.pulse();
-if (ed.selectionEnd === ed.value.length) ed.scrollTop = ed.scrollHeight;
-paint();
-if (e && !wrap.classList.contains("comp") && performance.now() - compT > 80 && window.noteFx) window.noteFx.type(e);
-unsaved = true;
-clearTimeout(saveTimer);
-saveTimer = setTimeout(saveNow, 350);
-}
-function leave() {
-clearTimeout(saveTimer);
-if (unsaved) saveNow();
-}
-function enter() {
-load();
-}
-function setPath(raw) {
-var t = norm(dec((raw || "").trim().slice(0, 16)));
-if (t === cur) { ed.focus(); return; }
-leave();
-cur = t;
-pathInput.value = t === "/" ? "" : t.slice(1);
-if (t === "/") {
-if (location.hash) history.replaceState(null, "", location.pathname);
-} else {
-location.hash = t;
-}
-enter();
-}
-function onRoute() {
-var p = keyPath();
-if (p === cur) return;
-leave();
-cur = p;
-pathInput.value = p === "/" ? "" : p.slice(1);
-enter();
-}
-window.addEventListener("hashchange", onRoute);
-window.addEventListener("popstate", onRoute);
-pathInput.addEventListener("keydown", function (e) {
-if (e.key === "Enter") {
-e.preventDefault();
-setPath(pathInput.value);
-ed.focus();
-}
-});
-pathInput.addEventListener("focus", function () { pathInput.select(); });
-function fullUrl() {
-return location.origin + location.pathname + "#" + cur;
-}
-function showToast(t) {
-toast.textContent = t;
-toast.classList.add("show");
-clearTimeout(toastTimer);
-toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 1800);
-}
-function copy(t) {
-if (navigator.clipboard) navigator.clipboard.writeText(t).then(
-function () { showToast(t + " ✅"); },
-function () { showToast("❌"); }
-);
-else showToast("❌");
-}
-addr.addEventListener("click", function (e) {
-if (e.target === pathInput) return;
-copy(fullUrl());
-});
-ed.addEventListener("keydown", function (e) {
-if (e.key !== "Tab") return;
-e.preventDefault();
-var a = ed.selectionStart, b = ed.selectionEnd;
-ed.value = ed.value.slice(0, a) + "    " + ed.value.slice(b);
-ed.selectionStart = ed.selectionEnd = a + 4;
-onInput();
-});
-ed.addEventListener("input", onInput);
-window.addEventListener("blur", function () {
-if (unsaved) saveNow();
-});
-window.addEventListener("focus", load);
-document.addEventListener("visibilitychange", function () {
-if (document.hidden) {
-if (unsaved) saveNow();
-} else {
-load();
-}
-});
-window.addEventListener("beforeunload", function () {
-if (!unsaved) return;
-clearTimeout(saveTimer);
-try { localStorage.setItem(L(cur), ed.value); } catch (e) {}
-});
-function tick() {
-dot.title = new Date().toLocaleString();
-}
-tick();
-setInterval(tick, 1000);
-load();
-function loadFx() {
-var css = document.createElement("link");
-css.rel = "stylesheet"; css.href = "fx.css"; document.head.appendChild(css);
-var js = document.createElement("script");
-js.src = "fx.js"; document.body.appendChild(js);
-}
-function afterPaint(fn) {
-if (window.requestAnimationFrame) requestAnimationFrame(function () {
-if (window.requestIdleCallback) requestIdleCallback(fn, { timeout: 1200 });
-else setTimeout(fn, 50);
-});
-else setTimeout(fn, 50);
-}
-afterPaint(loadFx);
+  "use strict";
+
+  // 真实路径统一成 hash（file:// 与 http(s) 同一套路由）
+  var isFile = location.protocol === "file:";
+  if (!isFile) {
+    var pn = location.pathname;
+    if (pn !== "/" && pn !== "/index.html" && pn !== "/404.html") {
+      location.replace("/#" + pn + location.search);
+      return;
+    }
+  }
+
+  var $ = function (id) {
+    return document.getElementById(id);
+  };
+  var ed = $("note-editor"),
+      host = $("hostDisplay"),
+      pathInput = $("pathInput"),
+      dot = $("dot"),
+      addr = $("addr"),
+      toast = $("toast"),
+      wrap = $("wrap");
+  var PREFIX = "note-hehu-fun-",
+      THEME_KEY = "note-hehu-fun-theme";
+  var unsaved = false;
+  var mq = matchMedia("(prefers-color-scheme: dark)");
+
+  // 主题切换
+  dot.addEventListener("click", function () {
+    var cs = document.documentElement.style.colorScheme;
+    var t = (cs ? cs === "dark" : mq.matches) ? "light" : "dark";
+    document.documentElement.style.colorScheme = t;
+    try {
+      localStorage.setItem(THEME_KEY, t);
+    } catch (e) {}
+  });
+
+  // 路径规整与解码
+  function norm(p) {
+    p = (p || "").trim();
+    if (p.charAt(0) !== "/") p = "/" + p;
+    p = p.replace(/\/+$/, "");
+    return p || "/";
+  }
+  function dec(p) {
+    return (p || "").split("/").map(function (s) {
+      if (!s) return s;
+      try {
+        return decodeURIComponent(s);
+      } catch (e) {
+        return s;
+      }
+    }).join("/");
+  }
+  function keyPath() {
+    var h = location.hash ? location.hash.slice(1) : "";
+    return norm(dec(h));
+  }
+  var cur = keyPath();
+  host.textContent = (!isFile && location.host) ? location.host + "/#/" : "📄 /#/";
+  pathInput.value = cur === "/" ? "" : cur.slice(1);
+  function L(p) {
+    return PREFIX + p;
+  }
+
+  var saveTimer = 0, toastTimer = 0, err = false;
+  function renderDot() {
+    dot.className = "dot" + (err ? " err" : "");
+  }
+
+  // 镜像层渲染：空格用灰点标出
+  var hl = $("hl");
+  function esc(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function sp(s) {
+    return s.replace(/\t/g, "    ");
+  }
+  function renderText() {
+    var ls = ed.value.split("\n"), s = "";
+    for (var i = 0; i < ls.length; i++) {
+      s += "<div class=\"line\">" + esc(ls[i]).replace(/ /g, "<span class=\"sp\"> </span>") + "</div>";
+    }
+    hl.innerHTML = s;
+  }
+  function scrollSync() {
+    hl.scrollTop = ed.scrollTop;
+    wrap.classList.toggle("scrolled", ed.scrollTop > 0);
+    wrap.classList.toggle("more", ed.scrollTop + ed.clientHeight < ed.scrollHeight - 1);
+  }
+  function paint() {
+    renderText();
+    if (window.noteFx) {
+      window.noteFx.size();
+    }
+    scrollSync();
+  }
+  ed.addEventListener("scroll", scrollSync);
+
+  // 输入法：合成期间逐字触发特效并判断键入/退格
+  var compT = 0, imeLen = 0;
+  ed.addEventListener("compositionstart", function () {
+    wrap.classList.add("comp");
+    imeLen = 0;
+  });
+  ed.addEventListener("compositionupdate", function (e) {
+    var d = e.data || "";
+    var back = d.length < imeLen;
+    imeLen = d.length;
+    if (window.noteFx) {
+      window.noteFx.type({ inputType: back ? "deleteContentBackward" : "insertText" });
+    }
+  });
+  ed.addEventListener("compositionend", function () {
+    wrap.classList.remove("comp");
+    compT = performance.now();
+    paint();
+    if (window.noteFx) {
+      window.noteFx.type();
+    }
+  });
+  if (window.ResizeObserver) {
+    new ResizeObserver(paint).observe(ed);
+  }
+
+  // 四边热区：鼠标按下不让编辑器失焦
+  var edges = wrap.querySelectorAll(".edge");
+  for (var ei = 0; ei < edges.length; ei++) {
+    edges[ei].addEventListener("mousedown", function (e) {
+      e.preventDefault();
+    });
+  }
+  $("edgeT").addEventListener("click", function () {
+    ed.scrollTop = 0;
+    scrollSync();
+  });
+  $("edgeB").addEventListener("click", function () {
+    ed.scrollTop = ed.scrollHeight;
+    scrollSync();
+  });
+  $("edgeR").addEventListener("click", function () {
+    var off = wrap.classList.toggle("noring");
+    try {
+      localStorage.setItem(RING_KEY, off ? "0" : "1");
+    } catch (e) {}
+  });
+  $("edgeL").addEventListener("click", function () {
+    var hidden = wrap.classList.toggle("nohl");
+    try {
+      localStorage.setItem(NOHL_KEY, hidden ? "0" : "1");
+    } catch (e) {}
+    paint();
+  });
+
+  // 存储
+  function saveNow() {
+    clearTimeout(saveTimer);
+    try {
+      localStorage.setItem(L(cur), ed.value);
+      err = false;
+    } catch (e) {
+      err = true;
+    }
+    unsaved = false;
+    renderDot();
+  }
+  function load() {
+    var v = "";
+    document.title = cur === "/" ? "📝" : cur.slice(1);
+    try {
+      v = localStorage.getItem(L(cur)) || "";
+      err = false;
+    } catch (e) {
+      err = true;
+    }
+    ed.value = sp(v);
+    if (ed.value) {
+      ed.setSelectionRange(ed.value.length, ed.value.length);
+    }
+    paint();
+    unsaved = false;
+    renderDot();
+  }
+  function expandTabs() {
+    if (wrap.classList.contains("comp")) return;
+    var v = ed.value;
+    if (v.indexOf("\t") < 0) return;
+    var a = ed.selectionStart, b = ed.selectionEnd;
+    var before = v.slice(0, a).split("\t").length - 1;
+    var inside = v.slice(a, b).split("\t").length - 1;
+    ed.value = sp(v);
+    ed.setSelectionRange(a + before * 3, b + before * 3 + inside * 3);
+  }
+
+  // 开关状态持久化：默认都关闭，点过之后恢复上次状态
+  var RING_KEY = "note-hehu-fun-ring", NOHL_KEY = "note-hehu-fun-nohl";
+  if (localStorage.getItem(RING_KEY) !== "1") {
+    wrap.classList.add("noring");
+  }
+  if (localStorage.getItem(NOHL_KEY) === "1") {
+    wrap.classList.remove("nohl");
+  }
+
+  function onInput(e) {
+    expandTabs();
+    if (window.noteFx) {
+      window.noteFx.pulse();
+    }
+    // 先滚到底再算特效位置，避免末行粒子错位
+    if (ed.selectionEnd === ed.value.length) {
+      ed.scrollTop = ed.scrollHeight;
+    }
+    paint();
+    if (e && !wrap.classList.contains("comp") && performance.now() - compT > 80 && window.noteFx) {
+      window.noteFx.type(e);
+    }
+    unsaved = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 350);
+  }
+
+  // 失焦/隐藏落盘，聚焦/可见重载，多实例同路径同步
+  function leave() {
+    clearTimeout(saveTimer);
+    if (unsaved) {
+      saveNow();
+    }
+  }
+  function enter() {
+    load();
+  }
+  function setPath(raw) {
+    var t = norm(dec((raw || "").trim().slice(0, 16)));
+    if (t === cur) {
+      ed.focus();
+      return;
+    }
+    leave();
+    cur = t;
+    pathInput.value = t === "/" ? "" : t.slice(1);
+    if (t === "/") {
+      if (location.hash) {
+        history.replaceState(null, "", location.pathname);
+      }
+    } else {
+      location.hash = t;
+    }
+    enter();
+  }
+  function onRoute() {
+    var p = keyPath();
+    if (p === cur) return;
+    leave();
+    cur = p;
+    pathInput.value = p === "/" ? "" : p.slice(1);
+    enter();
+  }
+  window.addEventListener("hashchange", onRoute);
+  window.addEventListener("popstate", onRoute);
+
+  pathInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      setPath(pathInput.value);
+      ed.focus();
+    }
+  });
+  pathInput.addEventListener("focus", function () {
+    pathInput.select();
+  });
+
+  // 复制完整链接：origin + pathname + # + path
+  function fullUrl() {
+    return location.origin + location.pathname + "#" + cur;
+  }
+  function showToast(t) {
+    toast.textContent = t;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toast.classList.remove("show");
+    }, 1800);
+  }
+  function copy(t) {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(t).then(
+        function () { showToast(t + " ✅"); },
+        function () { showToast("❌"); }
+      );
+    } else {
+      showToast("❌");
+    }
+  }
+  addr.addEventListener("click", function (e) {
+    if (e.target === pathInput) return;
+    copy(fullUrl());
+  });
+
+  // Tab 转四个空格
+  ed.addEventListener("keydown", function (e) {
+    if (e.key !== "Tab") return;
+    e.preventDefault();
+    var a = ed.selectionStart, b = ed.selectionEnd;
+    ed.value = ed.value.slice(0, a) + "    " + ed.value.slice(b);
+    ed.selectionStart = ed.selectionEnd = a + 4;
+    onInput();
+  });
+  ed.addEventListener("input", onInput);
+
+  window.addEventListener("blur", function () {
+    if (unsaved) {
+      saveNow();
+    }
+  });
+  window.addEventListener("focus", load);
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      if (unsaved) {
+        saveNow();
+      }
+    } else {
+      load();
+    }
+  });
+  window.addEventListener("beforeunload", function () {
+    if (!unsaved) return;
+    clearTimeout(saveTimer);
+    try {
+      localStorage.setItem(L(cur), ed.value);
+    } catch (e) {}
+  });
+
+  function tick() {
+    dot.title = new Date().toLocaleString();
+  }
+  tick();
+  setInterval(tick, 1000);
+  load();
+
+  // 首帧绘制完再注入特效，核心功能不依赖它
+  function loadFx() {
+    var css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "fx.css";
+    document.head.appendChild(css);
+    var js = document.createElement("script");
+    js.src = "fx.js";
+    document.body.appendChild(js);
+  }
+  function afterPaint(fn) {
+    if (window.requestAnimationFrame) {
+      requestAnimationFrame(function () {
+        if (window.requestIdleCallback) {
+          requestIdleCallback(fn, { timeout: 1200 });
+        } else {
+          setTimeout(fn, 50);
+        }
+      });
+    } else {
+      setTimeout(fn, 50);
+    }
+  }
+  afterPaint(loadFx);
 })();
 </script>
 <script>
