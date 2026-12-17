@@ -30,7 +30,7 @@ body{overflow:hidden;display:flex;flex-direction:column;background:Canvas;color:
 .hl .line{position:relative;min-height:30px}
 .hl .line::before{counter-increment:ln;content:counter(ln);position:absolute;left:-56px;top:0;width:42px;height:30px;padding-right:8px;box-sizing:border-box;text-align:right;font:12px/30px ui-monospace,"Cascadia Mono","SF Mono",Consolas,Menlo,monospace;color:color-mix(in srgb,CanvasText 36%,transparent);font-variant-numeric:tabular-nums}
 .hl .sp{position:relative}
-.hl .sp::before{content:"·";position:absolute;left:50%;top:0;transform:translateX(-50%);color:color-mix(in srgb,CanvasText 30%,transparent)}
+.hl .sp::before{content:"·";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);line-height:1;color:color-mix(in srgb,CanvasText 30%,transparent)}
 #note-editor{position:relative;z-index:3;width:100%;height:100%;border:0;outline:0;resize:none;background:none;color:transparent;caret-color:FieldText;scrollbar-width:none;cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ctext y='28' font-size='26'%3E%E2%9C%8D%EF%B8%8F%3C/text%3E%3C/svg%3E") 4 28,text}
 .wrap.comp #note-editor{color:FieldText}
 .wrap.comp .hl .line{color:transparent}
