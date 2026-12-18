@@ -199,22 +199,33 @@
     if (this.parentNode) this.parentNode.removeChild(this);
   }
 
-  // 删空全文：全屏爆炸（动画全在 CSS，JS 只切 class + 撒碎片）
-  var blastTimer = 0;
-  function bigBlast() {
+  // 全屏大爆炸：删空正文 / 一次打出很多 / 一次删掉很多 / 连击到顶
+  // 动画全在 CSS，JS 只切 class + 撒 48 个碎片；带冷却，避免连续触发
+  var blastTimer = 0, lastBlast = 0, BLAST_COOL = 700, fxMute = 0;
+  function bigBlast(kind) {
     if (wrap.classList.contains("noring")) return;
-    blast.classList.remove("on");
+    var now = performance.now();
+    if (now - lastBlast < BLAST_COOL) return;
+    lastBlast = now;
+    fxMute = now + 420; // 大爆炸期间抑制逐字粒子堆积
+    kind = kind || "combo";
+    var cols = kind === "del" ? DEL_COLORS : FX_COLORS;
+    var emos = kind === "del" ? ["💢", "💥", "🩸", "⚡", "❌"] : ["💥", "✨", "🔥", "⚡", "🌟"];
+    var cores = blast.querySelectorAll(".core");
+    if (cores[0]) cores[0].textContent = kind === "combo" ? "🏆" : kind === "del" ? "💥" : "🎉";
+    if (cores[1]) cores[1].textContent = kind === "combo" ? "🥇" : "💢";
+    blast.className = "blast";
     void blast.offsetWidth;
-    blast.classList.add("on");
+    blast.className = "blast on kind-" + kind;
     clearTimeout(blastTimer);
-    blastTimer = setTimeout(function () { blast.classList.remove("on"); }, 1150);
+    blastTimer = setTimeout(function () { blast.className = "blast"; }, 1150);
     for (var k = 0; k < 48; k++) {
       var q = document.createElement("i");
       var a = Math.random() * Math.PI * 2, dist = 34 + Math.random() * 92;
       var emo = k % 8 === 0;
-      var cs = "left:50%;top:50%;--x:" + (Math.cos(a) * dist).toFixed(1) + "vmin;--y:" + (Math.sin(a) * dist).toFixed(1) + "vmin;--c:" + FX_COLORS[(Math.random() * FX_COLORS.length) | 0] + ";--s:" + (6 + Math.random() * 12 | 0) + "px;--r:" + (Math.random() < 0.5 ? "50%" : "1px") + ";--t:" + ((Math.random() * 360) | 0) + "deg";
+      var cs = "left:50%;top:50%;--x:" + (Math.cos(a) * dist).toFixed(1) + "vmin;--y:" + (Math.sin(a) * dist).toFixed(1) + "vmin;--c:" + cols[(Math.random() * cols.length) | 0] + ";--s:" + (6 + Math.random() * 12 | 0) + "px;--r:" + (Math.random() < 0.5 ? "50%" : "1px") + ";--t:" + ((Math.random() * 360) | 0) + "deg";
       if (emo) {
-        q.textContent = ["💥", "💢", "🔥", "⚡", "❌"][(Math.random() * 5) | 0];
+        q.textContent = emos[(Math.random() * emos.length) | 0];
         cs += ";--fs:" + (22 + Math.random() * 20 | 0) + "px;background:none;width:auto;height:auto;border-radius:0";
       }
       q.style.cssText = cs;
@@ -225,6 +236,8 @@
 
   // 连击难度：COMBO_MS 越小越难维持；LV1/LV2/CAP 越高越难到顶
   var COMBO_MS = 300, LV1 = 24, LV2 = LV1 + 32, COMBO_CAP = LV2 + 40;
+  // 批量判定：单次变化字数 >= BULK_N 触发大爆炸；连击到顶也触发
+  var BULK_N = 5, lastLen = 0, capHit = false;
 
   // 打字特效：按连击分三级，class 交给 CSS 决定叠哪些效果
   //   Lv0 combo<LV1   只有粒子
@@ -237,7 +250,13 @@
     var paste = /Paste/.test(it);
     var enter = /LineBreak|Paragraph/.test(it);
     var space = /^[ \t]+$/.test((e && e.data) || "") && !enter;
-    if (del && ed.value.length === 0) bigBlast();
+
+    // 单次变化字数：识别"打出很多 / 删掉很多"（IME 候选刷新 ed.value 不变，delta=0）
+    var len = ed.value.length, delta = len - lastLen;
+    lastLen = len;
+    if (del && len === 0) bigBlast("del");
+    else if (!hold && delta >= BULK_N) bigBlast("add");
+    else if (!hold && delta <= -BULK_N) bigBlast("del");
 
     var now = performance.now();
     if (hold) {
@@ -258,8 +277,16 @@
     document.body.style.setProperty("--sa", (base + Math.min(fxCombo, 24) * 1.3 + burst).toFixed(1) + "px");
     document.body.className = cls;
 
+    // 连击到顶：触发一次全屏爆炸，之后回落后可再次触发
+    if (fxCombo >= COMBO_CAP && !capHit) {
+      capHit = true;
+      bigBlast("combo");
+    } else if (fxCombo < COMBO_CAP - 4) {
+      capHit = false;
+    }
+
     var rc = caretRect();
-    if (rc) {
+    if (rc && now >= fxMute) {
       var wr = wrap.getBoundingClientRect();
       var x = Math.max(2, Math.min(wr.width - 3, rc.left - wr.left - 1));
       var y = Math.max(2, Math.min(wr.height - 3, rc.top - wr.top - 1 + (rc.height || 30) / 2));
@@ -290,6 +317,7 @@
     keySound(fxCombo, del ? "del" : paste ? "paste" : enter ? "enter" : space ? "space" : "char", hold);
   }
 
-  window.noteFx = { size: sizeRing, pulse: ringPulse, type: typeFx };
+  window.noteFx = { size: sizeRing, pulse: ringPulse, type: typeFx, sync: function () { lastLen = ed.value.length; capHit = false; } };
   sizeRing();
+  lastLen = ed.value.length;
 })();

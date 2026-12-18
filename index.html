@@ -585,6 +585,7 @@ body {
       ed.setSelectionRange(ed.value.length, ed.value.length);
     }
     paint();
+    if (window.noteFx && window.noteFx.sync) window.noteFx.sync();
     unsaved = false;
     renderDot();
   }
