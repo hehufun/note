@@ -184,10 +184,13 @@
     }
   }
 
+  // 连击分级：只改 LV1 一个数字，LV2 与上限按 +20 递推
+  var LV1 = 16, LV2 = LV1 + 20, COMBO_CAP = LV2 + 20;
+
   // 打字特效：按连击分三级，class 交给 CSS 决定叠哪些效果
-  //   Lv0 combo<9   只有粒子
-  //   Lv1 combo>=9  + 输入区域挤压 + 闪动（回车=炫彩）
-  //   Lv2 combo>=16 + 页面颤抖
+  //   Lv0 combo<LV1   只有粒子
+  //   Lv1 combo>=LV1  + 输入区域挤压 + 闪动（回车=炫彩）
+  //   Lv2 combo>=LV2  + 页面颤抖
   function typeFx(e) {
     if (wrap.classList.contains("noring")) return;
     var it = (e && e.inputType) || "";
@@ -197,12 +200,12 @@
     if (del && ed.value.length === 0) bigBlast();
 
     var now = performance.now();
-    fxCombo = now - lastFx < 420 ? Math.min(fxCombo + 1, 20) : 0;
+    fxCombo = now - lastFx < 420 ? Math.min(fxCombo + 1, COMBO_CAP) : 0;
     lastFx = now;
 
     var base = enter ? 9 : del ? 6 : 3;
-    var burst = fxCombo >= 16 ? (fxCombo - 15) * 2.5 : 0;
-    var tier = fxCombo >= 16 ? " combo fast" : fxCombo >= 9 ? " combo" : "";
+    var burst = fxCombo >= LV2 ? (fxCombo - LV2 + 1) * 2.5 : 0;
+    var tier = fxCombo >= LV2 ? " combo fast" : fxCombo >= LV1 ? " combo" : "";
     var cls = "hit" + tier + (del ? " del" : paste ? " paste" : enter ? " enter" : "");
     // 先清空并强制回流，保证连续相同 class 时动画也能重播
     document.body.className = "";
