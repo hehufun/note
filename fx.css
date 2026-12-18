@@ -208,6 +208,43 @@ body.hit.combo .wrap {
   100% { transform: scale(1); }
 }
 
+/* 连击到顶：奖杯加星浮层（固定居中，不跟随卡片） */
+.trophy {
+  position: fixed;
+  left: 50%;
+  top: 42%;
+  z-index: 95;
+  pointer-events: none;
+  text-align: center;
+  display: grid;
+  gap: 4px;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
+.trophy.on {
+  animation: trophyIn 1.4s cubic-bezier(.2,.9,.3,1) forwards;
+}
+.trophy .cup {
+  font-size: clamp(80px, 22vmin, 220px);
+  line-height: 1;
+  filter: drop-shadow(0 0 30px #ffd700) drop-shadow(0 0 60px #ff9100);
+}
+.trophy .stars {
+  font-size: clamp(22px, 5vmin, 48px);
+  line-height: 1;
+  letter-spacing: 2px;
+  word-break: break-all;
+  max-width: 80vw;
+  filter: drop-shadow(0 0 12px #ffd700);
+}
+@keyframes trophyIn {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(.4) rotate(-20deg); }
+  18%  { opacity: 1; transform: translate(-50%, -50%) scale(1.12) rotate(6deg); }
+  30%  { transform: translate(-50%, -50%) scale(1) rotate(0); }
+  75%  { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -70%) scale(.9); }
+}
+
 /* 删空全文：全屏爆炸 */
 .blast {
   position: fixed;
@@ -239,9 +276,6 @@ body.hit.combo .wrap {
 }
 .blast.kind-del .sheet {
   background: radial-gradient(circle at 50% 50%,rgba(255,240,240,.96),rgba(255,45,85,.7) 38%,rgba(180,0,0,.4) 56%,transparent 76%);
-}
-.blast.kind-combo .sheet {
-  background: radial-gradient(circle at 50% 50%,rgba(255,255,255,.98),rgba(255,234,0,.7) 36%,rgba(255,145,0,.42) 56%,transparent 78%);
 }
 
 .blast .rays {

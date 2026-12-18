@@ -29,6 +29,12 @@
   blast.innerHTML = '<div class="sheet"></div><div class="rays"></div><div class="wave w1"></div><div class="wave w2"></div><div class="wave w3"></div><div class="core">💥</div><div class="core c2">💢</div>';
   document.body.appendChild(blast);
 
+  // 连击到顶奖杯：累积星数，轻量浮层动画，不触发全屏爆炸
+  var trophy = document.createElement("div");
+  trophy.className = "trophy";
+  trophy.innerHTML = '<div class="cup">🏆</div><div class="stars"></div>';
+  document.body.appendChild(trophy);
+
   // 跑马灯尺寸：用卡片对角线作为旋转层直径
   var ringW = 0, ringH = 0;
   function sizeRing() {
@@ -199,16 +205,23 @@
     if (this.parentNode) this.parentNode.removeChild(this);
   }
 
-  // 全屏大爆炸：删空正文 / 一次打出很多 / 一次删掉很多 / 连击到顶
+  // 大特效独占窗口：清空已有粒子 + 1.6s 内不发射新粒子，给动画腾出空间
+  var fxMute = 0;
+  function clearSpace(now) {
+    fxMute = now + 1600;
+    while (fx.firstChild) fx.removeChild(fx.firstChild);
+  }
+
+  // 全屏大爆炸：删空正文 / 一次打出很多 / 一次删掉很多
   // 动画全在 CSS，JS 只切 class + 撒 48 个碎片；带冷却，避免连续触发
-  var blastTimer = 0, lastBlast = 0, BLAST_COOL = 700, fxMute = 0;
+  var blastTimer = 0, lastBlast = 0, BLAST_COOL = 700;
   function bigBlast(kind) {
     if (wrap.classList.contains("noring")) return;
     var now = performance.now();
     if (now - lastBlast < BLAST_COOL) return;
     lastBlast = now;
-    fxMute = now + 420; // 大爆炸期间抑制逐字粒子堆积
-    kind = kind || "combo";
+    clearSpace(now);
+    kind = kind || "add";
     var cols = kind === "del" ? DEL_COLORS : FX_COLORS;
     var emos = kind === "del" ? ["💢", "💥", "🩸", "⚡", "❌"] : ["💥", "✨", "🔥", "⚡", "🌟"];
     var cores = blast.querySelectorAll(".core");
@@ -234,10 +247,24 @@
     }
   }
 
-  // 连击难度：COMBO_MS 越小越难维持；LV1/LV2/CAP 越高越难到顶
-  var COMBO_MS = 300, LV1 = 24, LV2 = LV1 + 32, COMBO_CAP = LV2 + 40;
-  // 批量判定：单次变化字数 >= BULK_N 触发大爆炸；连击到顶也触发
-  var BULK_N = 5, lastLen = 0, capHit = false;
+  // 连击到顶：奖杯加一颗星，连击归零重新计数（动画全在 CSS）
+  var trophyTimer = 0;
+  function trophyShow() {
+    clearSpace(performance.now());
+    starCount++;
+    var stars = trophy.querySelector(".stars");
+    if (stars) stars.textContent = "⭐".repeat(Math.min(starCount, 12));
+    trophy.classList.remove("on");
+    void trophy.offsetWidth;
+    trophy.classList.add("on");
+    clearTimeout(trophyTimer);
+    trophyTimer = setTimeout(function () { trophy.classList.remove("on"); }, 1400);
+  }
+
+  // 连击难度：整体抬高；COMBO_MS 越小越难维持，LV1/LV2/CAP 越高越难触发
+  var COMBO_MS = 300, LV1 = 46, LV2 = 96, COMBO_CAP = 166;
+  // 批量判定：单次变化字数 >= BULK_N 触发大爆炸
+  var BULK_N = 5, lastLen = 0, starCount = 0;
 
   // 打字特效：按连击分三级，class 交给 CSS 决定叠哪些效果
   //   Lv0 combo<LV1   只有粒子
@@ -254,11 +281,16 @@
     // 单次变化字数：识别"打出很多 / 删掉很多"（IME 候选刷新 ed.value 不变，delta=0）
     var len = ed.value.length, delta = len - lastLen;
     lastLen = len;
-    if (del && len === 0) bigBlast("del");
-    else if (!hold && delta >= BULK_N) bigBlast("add");
-    else if (!hold && delta <= -BULK_N) bigBlast("del");
+    var bulk = false;
+    if (del && len === 0) { bigBlast("del"); bulk = true; }
+    else if (!hold && delta >= BULK_N) { bigBlast("add"); bulk = true; }
+    else if (!hold && delta <= -BULK_N) { bigBlast("del"); bulk = true; }
 
     var now = performance.now();
+    if (bulk) {
+      fxCombo = 0;
+      lastFx = now;
+    }
     if (hold) {
       // IME 候选刷新只延续连击时间，不计连击数
       if (now - lastFx >= COMBO_MS) fxCombo = 0;
@@ -277,12 +309,14 @@
     document.body.style.setProperty("--sa", (base + Math.min(fxCombo, 24) * 1.3 + burst).toFixed(1) + "px");
     document.body.className = cls;
 
-    // 连击到顶：触发一次全屏爆炸，之后回落后可再次触发
-    if (fxCombo >= COMBO_CAP && !capHit) {
-      capHit = true;
-      bigBlast("combo");
-    } else if (fxCombo < COMBO_CAP - 4) {
-      capHit = false;
+    // 连击到顶：奖杯加星 + 连击归零重新计数，暂缓粒子堆叠
+    if (fxCombo >= COMBO_CAP) {
+      trophyShow();
+      fxCombo = 0;
+      lastFx = now;
+      tier = "";
+      cls = "hit";
+      document.body.className = cls;
     }
 
     var rc = caretRect();
@@ -317,7 +351,7 @@
     keySound(fxCombo, del ? "del" : paste ? "paste" : enter ? "enter" : space ? "space" : "char", hold);
   }
 
-  window.noteFx = { size: sizeRing, pulse: ringPulse, type: typeFx, sync: function () { lastLen = ed.value.length; capHit = false; } };
+  window.noteFx = { size: sizeRing, pulse: ringPulse, type: typeFx, sync: function () { lastLen = ed.value.length; } };
   sizeRing();
   lastLen = ed.value.length;
 })();
