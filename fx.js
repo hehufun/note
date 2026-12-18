@@ -110,8 +110,19 @@
     return null;
   }
 
-  // 音效：键入=高频脆响，删除=低频闷响，随连击加重
-  function keySound(combo, del) {
+  // 音色表：按输入类型取不同滤波/波形/包络，节点数与原来一致
+  //   ft/f/fr/q 滤波类型·基频·随机量·共振；g/dec 噪声增益·衰减
+  //   wf/of/or/og/odec/end 振荡器波形·基频·随机量·增益·衰减·频率走向
+  var TONES = {
+    char:  { ft: "bandpass", f: 1900, fr: 800, q: 1.1, g: 0.30, dec: 0.05, wf: "sine",     of: 150, or: 35, og: 0.19, odec: 0.055, end: 0.6 },
+    space: { ft: "lowpass",  f: 700,  fr: 200, q: 0.7, g: 0.34, dec: 0.07, wf: "sine",     of: 90,  or: 20, og: 0.22, odec: 0.08,  end: 0.5 },
+    enter: { ft: "bandpass", f: 2400, fr: 600, q: 1.4, g: 0.24, dec: 0.04, wf: "sine",     of: 320, or: 40, og: 0.16, odec: 0.09,  end: 1.5 },
+    del:   { ft: "lowpass",  f: 320,  fr: 90,  q: 0.7, g: 0.46, dec: 0.09, wf: "triangle", of: 90,  or: 25, og: 0.19, odec: 0.09,  end: 0.45 },
+    paste: { ft: "bandpass", f: 1400, fr: 400, q: 0.9, g: 0.26, dec: 0.08, wf: "sine",     of: 200, or: 50, og: 0.14, odec: 0.07,  end: 0.8, multi: true }
+  };
+  var SCALE = [523.25, 587.33, 659.25, 783.99, 880]; // 连击泛音：五声音阶
+
+  function keySound(combo, kind, hold) {
     var C = window.AudioContext || window.webkitAudioContext;
     if (!C) return;
     try {
@@ -125,34 +136,62 @@
       if (AC.state === "suspended") AC.resume();
       var t = AC.currentTime;
 
+      // IME 候选刷新：极轻单击，只用一个噪声源
+      if (hold) {
+        var hs = AC.createBufferSource();
+        hs.buffer = noise;
+        var hgn = AC.createGain();
+        hgn.gain.setValueAtTime(0.05, t);
+        hgn.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+        hs.connect(hgn); hgn.connect(AC.destination);
+        hs.start(t); hs.stop(t + 0.04);
+        return;
+      }
+
+      var K = TONES[kind] || TONES.char;
+      var cb = Math.min(combo, 40);
       var src = AC.createBufferSource();
       src.buffer = noise;
       var bp = AC.createBiquadFilter();
-      bp.type = del ? "lowpass" : "bandpass";
-      bp.frequency.value = del ? 320 + combo * 40 + Math.random() * 90 : 1900 + Math.random() * 800 + combo * 50;
-      bp.Q.value = del ? 0.7 : 1.1;
+      bp.type = K.ft;
+      bp.frequency.value = K.f + Math.random() * K.fr + cb * (K.ft === "lowpass" && kind === "del" ? 40 : kind === "space" ? 8 : 30);
+      bp.Q.value = K.q;
       var g = AC.createGain();
+      var peak = Math.min(K.g + combo * 0.014 + Math.random() * 0.05, 0.6);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(Math.min((del ? 0.46 : 0.3) + combo * 0.016 + Math.random() * 0.06, 0.6), t + 0.003);
-      g.gain.exponentialRampToValueAtTime(0.0001, del ? t + 0.09 : t + 0.05);
-      src.connect(bp);
-      bp.connect(g);
-      g.connect(AC.destination);
-      src.start(t);
-      src.stop(del ? t + 0.11 : t + 0.07);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.003);
+      if (K.multi) {
+        // 粘贴：多峰包络做"唰唰唰"
+        g.gain.exponentialRampToValueAtTime(peak * 0.25, t + 0.018);
+        g.gain.exponentialRampToValueAtTime(peak * 0.85, t + 0.03);
+        g.gain.exponentialRampToValueAtTime(peak * 0.2, t + 0.05);
+      }
+      g.gain.exponentialRampToValueAtTime(0.0001, t + K.dec + 0.02);
+      src.connect(bp); bp.connect(g); g.connect(AC.destination);
+      src.start(t); src.stop(t + K.dec + 0.04);
 
       var o = AC.createOscillator();
-      o.type = del ? "triangle" : "sine";
-      var f = del ? 90 + Math.random() * 25 - combo * 4 : 150 + Math.random() * 35 + combo * 7;
+      o.type = K.wf;
+      var f = K.of + Math.random() * K.or + cb * (kind === "del" ? -4 : kind === "enter" ? 3 : 5);
       o.frequency.setValueAtTime(f, t);
-      o.frequency.exponentialRampToValueAtTime(f * (del ? 0.45 : 0.6), del ? t + 0.085 : t + 0.045);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, f * K.end), t + K.odec);
       var og = AC.createGain();
-      og.gain.setValueAtTime(Math.min(0.19 + combo * 0.014, 0.32), t);
-      og.gain.exponentialRampToValueAtTime(0.0001, del ? t + 0.09 : t + 0.055);
-      o.connect(og);
-      og.connect(AC.destination);
-      o.start(t);
-      o.stop(del ? t + 0.1 : t + 0.06);
+      og.gain.setValueAtTime(Math.min(K.og + combo * 0.012, 0.32), t);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + K.odec);
+      o.connect(og); og.connect(AC.destination);
+      o.start(t); o.stop(t + K.odec + 0.01);
+
+      // 连击泛音：Lv1 以上叠加五声音阶，越打越燃
+      if (combo >= LV1) {
+        var h = AC.createOscillator();
+        h.type = "sine";
+        h.frequency.value = SCALE[combo % SCALE.length] * (kind === "del" ? 0.5 : 1);
+        var hgc = AC.createGain();
+        hgc.gain.setValueAtTime(Math.min(0.03 + (combo - LV1) * 0.003, 0.085), t);
+        hgc.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+        h.connect(hgc); hgc.connect(AC.destination);
+        h.start(t); h.stop(t + 0.13);
+      }
     } catch (err) {}
   }
 
@@ -184,33 +223,39 @@
     }
   }
 
-  // 连击分级：只改 LV1 一个数字，LV2 与上限按 +20 递推
-  var LV1 = 16, LV2 = LV1 + 20, COMBO_CAP = LV2 + 20;
+  // 连击难度：COMBO_MS 越小越难维持；LV1/LV2/CAP 越高越难到顶
+  var COMBO_MS = 300, LV1 = 24, LV2 = LV1 + 32, COMBO_CAP = LV2 + 40;
 
   // 打字特效：按连击分三级，class 交给 CSS 决定叠哪些效果
   //   Lv0 combo<LV1   只有粒子
   //   Lv1 combo>=LV1  + 输入区域挤压 + 闪动（回车=炫彩）
   //   Lv2 combo>=LV2  + 页面颤抖
-  function typeFx(e) {
+  function typeFx(e, hold) {
     if (wrap.classList.contains("noring")) return;
     var it = (e && e.inputType) || "";
     var del = /^delete/.test(it);
     var paste = /Paste/.test(it);
     var enter = /LineBreak|Paragraph/.test(it);
+    var space = /^[ \t]+$/.test((e && e.data) || "") && !enter;
     if (del && ed.value.length === 0) bigBlast();
 
     var now = performance.now();
-    fxCombo = now - lastFx < 420 ? Math.min(fxCombo + 1, COMBO_CAP) : 0;
+    if (hold) {
+      // IME 候选刷新只延续连击时间，不计连击数
+      if (now - lastFx >= COMBO_MS) fxCombo = 0;
+    } else {
+      fxCombo = now - lastFx < COMBO_MS ? Math.min(fxCombo + 1, COMBO_CAP) : 0;
+    }
     lastFx = now;
 
     var base = enter ? 9 : del ? 6 : 3;
-    var burst = fxCombo >= LV2 ? (fxCombo - LV2 + 1) * 2.5 : 0;
+    var burst = fxCombo >= LV2 ? Math.min((fxCombo - LV2 + 1) * 2.5, 16) : 0;
     var tier = fxCombo >= LV2 ? " combo fast" : fxCombo >= LV1 ? " combo" : "";
     var cls = "hit" + tier + (del ? " del" : paste ? " paste" : enter ? " enter" : "");
     // 先清空并强制回流，保证连续相同 class 时动画也能重播
     document.body.className = "";
     void document.body.offsetWidth;
-    document.body.style.setProperty("--sa", (base + fxCombo * 1.3 + burst).toFixed(1) + "px");
+    document.body.style.setProperty("--sa", (base + Math.min(fxCombo, 24) * 1.3 + burst).toFixed(1) + "px");
     document.body.className = cls;
 
     var rc = caretRect();
@@ -218,23 +263,23 @@
       var wr = wrap.getBoundingClientRect();
       var x = Math.max(2, Math.min(wr.width - 3, rc.left - wr.left - 1));
       var y = Math.max(2, Math.min(wr.height - 3, rc.top - wr.top - 1 + (rc.height || 30) / 2));
-      var n = (del ? 6 : 4) + fxCombo * 2 + (paste ? 8 : 0);
+      var n = (del ? 6 : 4) + Math.min(fxCombo, 20) * 2 + (paste ? 8 : 0);
       while (fx.children.length > 120) fx.removeChild(fx.firstChild);
       for (var i = 0; i < n; i++) {
         var p = document.createElement("i");
-        var ang = Math.random() * Math.PI * 2, d = (del ? 24 : 18) + Math.random() * 38 + fxCombo * 4;
+        var ang = Math.random() * Math.PI * 2, d = (del ? 24 : 18) + Math.random() * 38 + Math.min(fxCombo, 20) * 4;
         var tx = Math.cos(ang) * d, ty = Math.sin(ang) * d - (del ? 0 : 16);
-        var emo = fxCombo >= 2 && Math.random() < (del ? 0.1 : 0.06) + fxCombo * 0.025;
+        var emo = fxCombo >= 2 && Math.random() < Math.min(0.06 + fxCombo * 0.025, 0.3);
         var css = "left:" + x.toFixed(1) + "px;top:" + y.toFixed(1) + "px;--x:" + tx.toFixed(1) + "px;--y:" + ty.toFixed(1) + "px;--t:" + ((Math.random() * 180 - 90) | 0) + "deg;animation-duration:" + (480 + Math.random() * 340 | 0) + "ms";
         if (emo) {
           p.textContent = (del ? DEL_EMO : FX_EMO)[(Math.random() * FX_EMO.length) | 0];
-          css += ";--s:0px;--fs:" + (16 + fxCombo * 2).toFixed(1) + "px;background:none;border-radius:0;width:auto;height:auto";
+          css += ";--s:0px;--fs:" + Math.min(16 + fxCombo * 2, 34).toFixed(1) + "px;background:none;border-radius:0;width:auto;height:auto";
         } else if (del) {
-          var ds = (6 + Math.random() * 8 + fxCombo * 0.8).toFixed(1);
+          var ds = (6 + Math.random() * 8 + Math.min(fxCombo, 16) * 0.8).toFixed(1);
           css += ";--c:" + DEL_COLORS[(Math.random() * DEL_COLORS.length) | 0] + ";--s:" + ds + "px;--asp:" + (1.8 + Math.random() * 2).toFixed(1) + ";--spin:" + ((Math.random() < 0.5 ? -1 : 1) * (120 + Math.random() * 240) | 0) + "deg;animation-name:fxshard";
           p.className = "del";
         } else {
-          var size = (4 + Math.random() * 6 + fxCombo * 0.6).toFixed(1);
+          var size = (4 + Math.random() * 6 + Math.min(fxCombo, 16) * 0.6).toFixed(1);
           css += ";--c:" + FX_COLORS[(Math.random() * FX_COLORS.length) | 0] + ";--s:" + size + "px;--r:" + (Math.random() < 0.5 ? "50%" : "1px");
         }
         p.style.cssText = css;
@@ -242,7 +287,7 @@
         fx.appendChild(p);
       }
     }
-    keySound(fxCombo, del);
+    keySound(fxCombo, del ? "del" : paste ? "paste" : enter ? "enter" : space ? "space" : "char", hold);
   }
 
   window.noteFx = { size: sizeRing, pulse: ringPulse, type: typeFx };

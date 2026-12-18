@@ -1,4 +1,4 @@
-const CACHE = "note-v3.4";
+const CACHE = "note-v3.6";
 const ASSETS = [
   "index.html",
   "fx.css",

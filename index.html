@@ -515,7 +515,7 @@ body {
     var back = d.length < imeLen;
     imeLen = d.length;
     if (window.noteFx) {
-      window.noteFx.type({ inputType: back ? "deleteContentBackward" : "insertText" });
+      window.noteFx.type({ inputType: back ? "deleteContentBackward" : "insertText" }, true);
     }
   });
   ed.addEventListener("compositionend", function () {
