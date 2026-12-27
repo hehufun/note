@@ -1,1 +1,3 @@
 .wrangler/
+typing-fx-demo/target/
+*.obj
