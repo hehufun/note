@@ -48,49 +48,78 @@ struct Sprite {
 };
 static std::unordered_map<uint32_t, Sprite> g_sprites;
 
+// 池化 visual + 属性缓存：只向 DWM 提交真正变化的属性
 template <typename T>
 struct Slot {
     T visual{ nullptr };
-    bool active = false;
+    bool visible = false;
+    float opacity = -1.0f;
 };
-
 struct CircleSlot : Slot<ShapeVisual> {
     CompositionSpriteShape shape{ nullptr };
     CompositionEllipseGeometry geo{ nullptr };
     CompositionColorBrush brush{ nullptr };
+    float radius = -1.0f, center = -1.0f, thickness = -1.0f;
+    uint32_t color = 0xFFFFFFFF;
 };
 struct LineSlot : Slot<ShapeVisual> {
     CompositionSpriteShape shape{ nullptr };
     CompositionLineGeometry geo{ nullptr };
     CompositionColorBrush brush{ nullptr };
+    float thickness = -1.0f;
+    uint32_t color = 0xFFFFFFFF;
 };
-struct EmojiSlot : Slot<SpriteVisual> {};
+struct EmojiSlot : Slot<SpriteVisual> {
+    uint32_t sprite_id = 0xFFFFFFFF;
+    float w = -1.0f, h = -1.0f, cp_x = -1.0f, cp_y = -1.0f, angle = -1000.0f;
+};
 
 static std::vector<CircleSlot> g_fill_pool;
 static std::vector<CircleSlot> g_stroke_pool;
 static std::vector<LineSlot> g_line_pool;
 static std::vector<EmojiSlot> g_emoji_pool;
 
-static Color make_color(uint32_t rgb, float alpha) {
-    uint8_t a = (uint8_t)(alpha > 1.0f ? 255 : (alpha < 0.0f ? 0 : alpha * 255.0f));
-    return Color{ a, (uint8_t)(rgb & 0xFF), (uint8_t)((rgb >> 8) & 0xFF), (uint8_t)((rgb >> 16) & 0xFF) };
+static inline Color make_color(uint32_t rgb) {
+    return Color{ 255, (uint8_t)(rgb & 0xFF), (uint8_t)((rgb >> 8) & 0xFF), (uint8_t)((rgb >> 16) & 0xFF) };
+}
+template <typename S>
+static inline void set_visible(S& s, bool v) {
+    if (s.visible == v) return;
+    s.visible = v;
+    s.visual.IsVisible(v);
+}
+template <typename S>
+static inline void set_opacity(S& s, float a) {
+    if (s.opacity == a) return;
+    s.opacity = a;
+    s.visual.Opacity(a);
 }
 
 static void hide_all() {
-    for (auto& s : g_fill_pool) { if (s.active) { s.visual.Opacity(0.0f); s.active = false; } }
-    for (auto& s : g_stroke_pool) { if (s.active) { s.visual.Opacity(0.0f); s.active = false; } }
-    for (auto& s : g_line_pool) { if (s.active) { s.visual.Opacity(0.0f); s.active = false; } }
-    for (auto& s : g_emoji_pool) { if (s.active) { s.visual.Opacity(0.0f); s.active = false; } }
+    for (auto& s : g_fill_pool) { set_visible(s, false); }
+    for (auto& s : g_stroke_pool) { set_visible(s, false); }
+    for (auto& s : g_line_pool) { set_visible(s, false); }
+    for (auto& s : g_emoji_pool) { set_visible(s, false); }
+}
+
+// 只隐藏超出本帧需求数量的尾部槽位，活跃槽位不重复提交可见性
+static void sync_visible(size_t n_fill, size_t n_stroke, size_t n_line, size_t n_emoji) {
+    for (size_t i = n_fill; i < g_fill_pool.size(); i++) set_visible(g_fill_pool[i], false);
+    for (size_t i = n_stroke; i < g_stroke_pool.size(); i++) set_visible(g_stroke_pool[i], false);
+    for (size_t i = n_line; i < g_line_pool.size(); i++) set_visible(g_line_pool[i], false);
+    for (size_t i = n_emoji; i < g_emoji_pool.size(); i++) set_visible(g_emoji_pool[i], false);
+    for (size_t i = 0; i < n_fill; i++) set_visible(g_fill_pool[i], true);
+    for (size_t i = 0; i < n_stroke; i++) set_visible(g_stroke_pool[i], true);
+    for (size_t i = 0; i < n_line; i++) set_visible(g_line_pool[i], true);
+    for (size_t i = 0; i < n_emoji; i++) set_visible(g_emoji_pool[i], true);
 }
 
 static void ensure_pool(std::vector<CircleSlot>& pool, size_t n, bool stroke) {
     while (pool.size() < n) {
         CircleSlot s;
         s.visual = g_comp.CreateShapeVisual();
-        s.visual.IsVisible(true);
-        s.visual.Opacity(0.0f);
+        s.visual.IsVisible(false);
         s.geo = g_comp.CreateEllipseGeometry();
-        s.geo.Center(float2{ 0.0f, 0.0f });
         s.brush = g_comp.CreateColorBrush();
         s.shape = g_comp.CreateSpriteShape();
         s.shape.Geometry(s.geo);
@@ -106,8 +135,7 @@ static void ensure_lines(size_t n) {
     while (g_line_pool.size() < n) {
         LineSlot s;
         s.visual = g_comp.CreateShapeVisual();
-        s.visual.IsVisible(true);
-        s.visual.Opacity(0.0f);
+        s.visual.IsVisible(false);
         s.geo = g_comp.CreateLineGeometry();
         s.brush = g_comp.CreateColorBrush();
         s.shape = g_comp.CreateSpriteShape();
@@ -123,8 +151,7 @@ static void ensure_emoji(size_t n) {
     while (g_emoji_pool.size() < n) {
         EmojiSlot s;
         s.visual = g_comp.CreateSpriteVisual();
-        s.visual.IsVisible(true);
-        s.visual.Opacity(0.0f);
+        s.visual.IsVisible(false);
         g_root.Children().InsertAtTop(s.visual);
         g_emoji_pool.push_back(std::move(s));
     }
@@ -187,6 +214,11 @@ extern "C" int fx_comp_init(void* hwnd, int desk_x, int desk_y, int desk_w, int 
     }
 }
 
+// 每字形独立 DrawingSurface + Stretch::Fill：完整无裁切，且避免共享大图集
+// 的 BeginDraw/EndDraw 与 DWM 合成线程争锁（会导致任务栏卡死）
+extern "C" int fx_comp_upload_begin(void) { return g_gfx ? 1 : 0; }
+extern "C" void fx_comp_upload_end(void) {}
+
 extern "C" int fx_comp_upload_sprite(uint32_t idx, int w, int h, const uint8_t* bgra) {
     try {
         if (!g_gfx || !bgra || w <= 0 || h <= 0) return 0;
@@ -235,14 +267,13 @@ extern "C" int fx_comp_frame(const FxItem* items, int count) {
             if (it.kind == 0) n_fill++;
             else if (it.kind == 1) n_stroke++;
             else if (it.kind == 2) n_line++;
-            else if (it.kind == 3) n_emoji++;
+            else if (it.kind == 3 && g_sprites.find(it.sprite) != g_sprites.end()) n_emoji++;
         }
         ensure_pool(g_fill_pool, n_fill, false);
         ensure_pool(g_stroke_pool, n_stroke, true);
         ensure_lines(n_line);
         ensure_emoji(n_emoji);
-
-        hide_all();
+        sync_visible(n_fill, n_stroke, n_line, n_emoji);
 
         size_t fi = 0, si = 0, li = 0, ei = 0;
         for (int i = 0; i < count; i++) {
@@ -258,12 +289,11 @@ extern "C" int fx_comp_frame(const FxItem* items, int count) {
                 float half = r + sw * 0.5f + 2.0f;
                 s.visual.Size(float2{ half * 2.0f, half * 2.0f });
                 s.visual.Offset(float3{ x - half, y - half, 0.0f });
-                s.visual.Opacity(it.alpha);
-                s.geo.Center(float2{ half, half });
-                s.geo.Radius(float2{ r, r });
-                s.brush.Color(make_color(it.color, 1.0f));
-                if (it.kind == 1) s.shape.StrokeThickness(sw);
-                s.active = true;
+                set_opacity(s, it.alpha);
+                if (s.center != half) { s.center = half; s.geo.Center(float2{ half, half }); }
+                if (s.radius != r) { s.radius = r; s.geo.Radius(float2{ r, r }); }
+                if (s.color != it.color) { s.color = it.color; s.brush.Color(make_color(it.color)); }
+                if (it.kind == 1 && s.thickness != sw) { s.thickness = sw; s.shape.StrokeThickness(sw); }
             } else if (it.kind == 2) {
                 auto& s = g_line_pool[li++];
                 float x1 = x, y1 = y;
@@ -276,12 +306,11 @@ extern "C" int fx_comp_frame(const FxItem* items, int count) {
                 float maxy = (y1 > y2 ? y1 : y2) + pad;
                 s.visual.Size(float2{ maxx - minx, maxy - miny });
                 s.visual.Offset(float3{ minx, miny, 0.0f });
-                s.visual.Opacity(it.alpha);
+                set_opacity(s, it.alpha);
                 s.geo.Start(float2{ x1 - minx, y1 - miny });
                 s.geo.End(float2{ x2 - minx, y2 - miny });
-                s.brush.Color(make_color(it.color, 1.0f));
-                s.shape.StrokeThickness(sw);
-                s.active = true;
+                if (s.color != it.color) { s.color = it.color; s.brush.Color(make_color(it.color)); }
+                if (s.thickness != sw) { s.thickness = sw; s.shape.StrokeThickness(sw); }
             } else if (it.kind == 3) {
                 auto found = g_sprites.find(it.sprite);
                 if (found == g_sprites.end()) continue;
@@ -291,13 +320,15 @@ extern "C" int fx_comp_frame(const FxItem* items, int count) {
                 float scale = size / sp.h;
                 float w = sp.w * scale, h = size;
                 float hw = w * 0.5f, hh = h * 0.5f;
-                s.visual.Brush(sp.brush);
-                s.visual.Size(float2{ w, h });
+                if (s.sprite_id != it.sprite) { s.sprite_id = it.sprite; s.visual.Brush(sp.brush); }
+                if (s.w != w || s.h != h) { s.w = w; s.h = h; s.visual.Size(float2{ w, h }); }
+                if (s.cp_x != hw || s.cp_y != hh) {
+                    s.cp_x = hw; s.cp_y = hh;
+                    s.visual.CenterPoint(float3{ hw, hh, 0.0f });
+                }
                 s.visual.Offset(float3{ x - hw, y - hh, 0.0f });
-                s.visual.CenterPoint(float3{ hw, hh, 0.0f });
-                s.visual.RotationAngleInDegrees(it.angle);
-                s.visual.Opacity(it.alpha);
-                s.active = true;
+                if (s.angle != it.angle) { s.angle = it.angle; s.visual.RotationAngleInDegrees(it.angle); }
+                set_opacity(s, it.alpha);
             }
         }
         return 1;

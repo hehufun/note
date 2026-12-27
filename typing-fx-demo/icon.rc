@@ -11,12 +11,12 @@ FILETYPE 0x1
   BLOCK "080404b0"
   {
    VALUE "CompanyName", "hehu"
-   VALUE "FileDescription", "打字特效 2.8"
-   VALUE "FileVersion", "2.8.0.0"
-   VALUE "InternalName", "打字特效 2.8"
-   VALUE "OriginalFilename", "打字特效 2.8.exe"
-   VALUE "ProductName", "打字特效 2.8"
-   VALUE "ProductVersion", "2.8.0.0"
+   VALUE "FileDescription", "打字特效 2.9"
+   VALUE "FileVersion", "2.9.0.0"
+   VALUE "InternalName", "打字特效 2.9"
+   VALUE "OriginalFilename", "打字特效 2.9.exe"
+   VALUE "ProductName", "打字特效 2.9"
+   VALUE "ProductVersion", "2.9.0.0"
   }
  }
  BLOCK "VarFileInfo"

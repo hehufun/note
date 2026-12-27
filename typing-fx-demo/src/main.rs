@@ -24,7 +24,9 @@ struct FxItem {
 extern "C" {
     fn fx_comp_init(hwnd: HWND, desk_x: i32, desk_y: i32, desk_w: i32, desk_h: i32) -> i32;
     fn fx_comp_shutdown();
+    fn fx_comp_upload_begin() -> i32;
     fn fx_comp_upload_sprite(idx: u32, w: i32, h: i32, bgra: *const u8) -> i32;
+    fn fx_comp_upload_end();
     fn fx_comp_clear();
     fn fx_comp_frame(items: *const FxItem, count: i32) -> i32;
 }
@@ -53,7 +55,6 @@ type WNDPROC = Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LR
 #[derive(Clone, Copy)]
 struct POINT { x: i32, y: i32 }
 #[repr(C)]
-struct SIZE { cx: i32, cy: i32 }
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct RECT { left: i32, top: i32, right: i32, bottom: i32 }
@@ -91,7 +92,6 @@ struct BITMAPINFOHEADER {
 #[repr(C)]
 struct BITMAPINFO { bmiHeader: BITMAPINFOHEADER, bmiColors: [u32; 1] }
 #[repr(C)]
-struct BLENDFUNCTION { BlendOp: u8, BlendFlags: u8, SourceConstantAlpha: u8, AlphaFormat: u8 }
 #[repr(C)]
 struct KBDLLHOOKSTRUCT {
     vkCode: u32, scanCode: u32, flags: u32, time: u32, dwExtraInfo: usize,
@@ -152,13 +152,6 @@ struct IDWriteFactoryV {
         u32, u32, u32, f32, *const u16, *mut *mut c_void) -> i32,
 }
 #[repr(C)]
-struct IDWriteFontCollectionV {
-    _u: [usize; 3],
-    get_font_family_count: Fn1,
-    get_font_family: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32,
-    find_family_name: unsafe extern "system" fn(*mut c_void, *const u16, *mut u32, *mut i32) -> i32,
-}
-#[repr(C)]
 struct ID2D1FactoryV {
     _u: [usize; 3],
     _skip: [usize; 13],
@@ -209,6 +202,8 @@ unsafe fn release(obj: *mut c_void) {
 const WH_KEYBOARD_LL: i32 = 13;
 const HC_ACTION: i32 = 0;
 const WM_KEYDOWN: u32 = 0x0100;
+const WM_NCHITTEST: u32 = 0x0084;
+const HTTRANSPARENT: isize = -1;
 const WM_CLOSE: u32 = 0x0010;
 const WM_DESTROY: u32 = 0x0002;
 const WM_QUIT: u32 = 0x0012;
@@ -230,9 +225,6 @@ const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
 const SW_SHOWNOACTIVATE: i32 = 4;
-const ULW_ALPHA: u32 = 0x0000_0002;
-const AC_SRC_OVER: u8 = 0;
-const AC_SRC_ALPHA: u8 = 1;
 const BI_RGB: u32 = 0;
 const DIB_RGB_COLORS: u32 = 0;
 const SM_XVIRTUALSCREEN: i32 = 76;
@@ -317,8 +309,6 @@ extern "system" {
     fn MapWindowPoints(hWndFrom: HWND, hWndTo: HWND, lpPoints: *mut POINT, cPoints: u32) -> i32;
     fn SetProcessDpiAwarenessContext(value: isize) -> i32;
     fn SetProcessDPIAware() -> i32;
-    fn GetDC(hWnd: HWND) -> HDC;
-    fn ReleaseDC(hWnd: HWND, hDC: HDC) -> i32;
     fn SetWindowPos(hWnd: HWND, hWndInsertAfter: isize, X: i32, Y: i32,
         cx: i32, cy: i32, uFlags: u32) -> i32;
     fn SetWindowsHookExW(idHook: i32, lpfn: Option<unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT>,
@@ -422,14 +412,29 @@ const WHDR_DONE: u32 = 0x00000001;
 const AUDIO_PAUSE: u32 = u32::MAX;
 const AUDIO_RESUME: u32 = u32::MAX - 1;
 
-// ---------- 持续混音音效（waveOut 复音流，连打不断音） ----------
+// ---------- 8-bit 脉冲波音效（整数相位，无 sin/exp，空闲挂起零开销） ----------
 use std::sync::mpsc;
 const AUDIO_SR: u32 = 22050;
 const AUDIO_CHUNK: usize = 256;  // ~11.6ms / 缓冲
 const AUDIO_BUFS: usize = 4;     // ~46ms 队列
 const MAX_VOICES: usize = 8;
 
-struct Voice { age: u32, freq: f32 }
+struct Voice { age: u32, dur: u32, f0: u32, f1: u32, phase: u32, kind: u8 }
+
+#[inline]
+fn make_voice(vk: u32) -> Voice {
+    let step = (vk * 37) % 13;
+    if vk == VK_BACK || vk == VK_DELETE {
+        // 删除键：660→220Hz 下滑低音，50% 方波，65ms，与普通键明显区分
+        Voice { age: 0, dur: 1433, f0: 660, f1: 220, phase: 0, kind: 1 }
+    } else if vk == VK_RETURN {
+        // 回车：上扬双音感，70ms
+        Voice { age: 0, dur: 1544, f0: 740, f1: 1110, phase: 0, kind: 2 }
+    } else {
+        // 普通键：25% 占空比 8-bit 脉冲，880~1240Hz 随按键微变，35ms
+        Voice { age: 0, dur: 772, f0: 880 + step * 28, f1: 990 + step * 32, phase: 0, kind: 0 }
+    }
+}
 
 fn audio_thread(rx: mpsc::Receiver<u32>) {
     let wfx = WAVEFORMATEX {
@@ -458,11 +463,11 @@ fn audio_thread(rx: mpsc::Receiver<u32>) {
         let mut in_flight = [false; AUDIO_BUFS];
         let mut voices: Vec<Voice> = Vec::new();
         let mut rng = 0x1234_5678u32;
-        let mut prev_n = 0.0f32;
+        let mut streaming = false;
         let mut paused = false;
         loop {
             if paused {
-                // 暂停时阻塞等待恢复，音频设备与线程都零开销
+                // 软件暂停：阻塞等待恢复，音频设备不提交任何缓冲
                 match rx.recv() {
                     Ok(AUDIO_RESUME) => {
                         paused = false;
@@ -474,22 +479,51 @@ fn audio_thread(rx: mpsc::Receiver<u32>) {
                 }
                 continue;
             }
-            match rx.try_recv() {
-                Ok(AUDIO_PAUSE) => {
+            if voices.is_empty() {
+                // 静止时不写静音流：复位设备并阻塞在 recv，CPU≈0
+                if streaming {
                     waveOutReset(hwo);
-                    voices.clear();
                     in_flight = [false; AUDIO_BUFS];
-                    paused = true;
-                    continue;
+                    for h in &mut hdrs { h.dwFlags |= WHDR_DONE; }
+                    streaming = false;
                 }
-                Ok(vk) => {
-                    if voices.len() >= MAX_VOICES { voices.remove(0); }
-                    // 清脆水滴/键帽音：基频随按键小幅变化，连打有颗粒层次
-                    let step = ((vk as u32 * 37) % 13) as f32;
-                    voices.push(Voice { age: 0, freq: 1180.0 + step * 52.0 });
+                match rx.recv() {
+                    Ok(AUDIO_PAUSE) => {
+                        paused = true;
+                        continue;
+                    }
+                    Ok(AUDIO_RESUME) => continue,
+                    Ok(vk) => voices.push(make_voice(vk)),
+                    Err(_) => break,
                 }
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => break,
+            } else {
+                loop {
+                    match rx.try_recv() {
+                        Ok(AUDIO_PAUSE) => {
+                            waveOutReset(hwo);
+                            voices.clear();
+                            in_flight = [false; AUDIO_BUFS];
+                            streaming = false;
+                            paused = true;
+                            break;
+                        }
+                        Ok(AUDIO_RESUME) => {}
+                        Ok(vk) => {
+                            if voices.len() >= MAX_VOICES { voices.remove(0); }
+                            voices.push(make_voice(vk));
+                        }
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            waveOutReset(hwo);
+                            for i in 0..AUDIO_BUFS {
+                                waveOutUnprepareHeader(hwo, &mut hdrs[i], size_of::<WAVEHDR>() as u32);
+                            }
+                            waveOutClose(hwo);
+                            return;
+                        }
+                    }
+                }
+                if paused { continue; }
             }
             while in_flight[slot] && (hdrs[slot].dwFlags & WHDR_DONE) == 0 { Sleep(1); }
             if in_flight[slot] {
@@ -497,28 +531,31 @@ fn audio_thread(rx: mpsc::Receiver<u32>) {
                 in_flight[slot] = false;
             }
             for i in 0..AUDIO_CHUNK {
-                let mut s = 0.0f32;
+                let mut s = 0i32;
                 for v in &mut voices {
-                    let t = v.age as f32 / AUDIO_SR as f32;
-                    let env = (t / 0.001).min(1.0) * (-t * 88.0).exp();
-                    if env > 0.002 {
-                        let ph = t * v.freq * std::f32::consts::TAU;
-                        let tone = ph.sin() * 0.62 + (ph * 2.01).sin() * 0.22
-                            + (t * 235.0 * std::f32::consts::TAU).sin() * (-t * 190.0).exp() * 0.24;
+                    let freq = (v.f0 as i64 + (v.f1 as i64 - v.f0 as i64) * v.age as i64 / v.dur as i64) as u32;
+                    v.phase = (v.phase + ((freq << 16) / AUDIO_SR)) & 0xFFFF;
+                    let duty = if v.kind == 1 { 32768u32 } else { 16384u32 };
+                    // 零均值脉冲波：高电平 (65536-duty)，低电平 -duty
+                    let wave = if v.phase < duty { (65536 - duty) as i32 } else { -(duty as i32) };
+                    let att = (v.age * 238).min(65536) as i32;
+                    let d = ((v.dur - v.age) * 256 / v.dur) as i32;
+                    let env = att.min(d * d);
+                    s += (wave * env) >> 16;
+                    if v.age < 24 {
                         rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
-                        let raw = (rng & 0xFFFF) as f32 / 32767.5 - 1.0;
-                        let hp = raw - prev_n; prev_n = raw;
-                        s += (tone + hp * (-t * 420.0).exp() * 0.14) * env;
+                        if (rng & 1) != 0 { s += ((24 - v.age) * 40) as i32; }
                     }
                     v.age += 1;
                 }
-                let val = (s * 0.16 * 32767.0).clamp(-32767.0, 32767.0) as i16;
+                let val = (s / 7).clamp(-32767, 32767) as i16;
                 bufs[slot][i * 2..i * 2 + 2].copy_from_slice(&val.to_le_bytes());
             }
-            voices.retain(|v| v.age < (AUDIO_SR as f32 * 0.065) as u32);
+            voices.retain(|v| v.age < v.dur);
             hdrs[slot].dwBytesRecorded = 0;
             if waveOutWrite(hwo, &mut hdrs[slot], size_of::<WAVEHDR>() as u32) == 0 {
                 in_flight[slot] = true;
+                streaming = true;
             }
             slot = (slot + 1) % AUDIO_BUFS;
         }
@@ -669,6 +706,8 @@ fn caret_screen_pos(desk: &Desktop) -> POINT {
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        // 明确把鼠标命中测试交给下层窗口：缺了它全屏置顶层会吞掉任务栏点击
+        WM_NCHITTEST => { return HTTRANSPARENT; }
         WM_DESTROY => { PostQuitMessage(0); return 0; }
         WM_CLOSE => { DestroyWindow(hwnd); return 0; }
         WM_APP_TRAY => {
@@ -681,7 +720,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 GetCursorPos(&mut pt);
                 let menu = CreatePopupMenu();
                 if !menu.is_null() {
-                    let title: Vec<u16> = "打字特效 2.8\0".encode_utf16().collect();
+                    let title: Vec<u16> = "打字特效 2.9\0".encode_utf16().collect();
                     AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, title.as_ptr());
                     AppendMenuW(menu, MF_SEPARATOR, 0, null());
                     let pile_on = PILE.load(Ordering::Relaxed);
@@ -777,46 +816,38 @@ const PALETTE: [[u8; 3]; 6] = [
     [255, 235, 160], [130, 235, 255], [255, 140, 210],
     [180, 255, 170], [190, 190, 255], [255, 255, 255],
 ];
-const GLYPH_SLOTS: usize = 240;
+const GLYPH_SLOTS: usize = 120;
 
 struct EmojiSprite { data: Vec<u8>, w: usize, h: usize }
 
 struct GlyphRaster {
-    wf: *mut c_void, coll: *mut c_void,
     tf: *mut c_void, rt: *mut c_void,
     hdc: HDC, hbm: HBITMAP, bits: *mut c_void,
 }
 
 impl GlyphRaster {
-    unsafe fn make_tf(wf: *mut c_void, coll: *mut c_void, family: &str, size: f32) -> *mut c_void {
-        let wfv = vtbl::<IDWriteFactoryV>(wf);
-        let cv = vtbl::<IDWriteFontCollectionV>(coll);
+    /// 临时 DWrite 工厂只用来创建 TextFormat，创建后立即释放：
+    /// 避免常驻 IDWriteFontCollection（约 270MB 私有内存）
+    unsafe fn make_tf(family: &str, size: f32) -> *mut c_void {
+        let mut wf = null_mut();
+        if DWriteCreateFactory(0, &IID_WRITE_FACTORY, &mut wf) != 0 || wf.is_null() { return null_mut(); }
         let name: Vec<u16> = format!("{}\0", family).encode_utf16().collect();
-        let mut idx = 0u32; let mut found = 0i32;
+        let locale: Vec<u16> = "en-US\0".encode_utf16().collect();
         let mut tf = null_mut();
-        if (cv.find_family_name)(coll, name.as_ptr(), &mut idx, &mut found) == 0 && found != 0 {
-            let locale: Vec<u16> = "en-US\0".encode_utf16().collect();
-            (wfv.create_text_format)(wf, name.as_ptr(), null_mut(), 400, 0, 5,
-                                     size, locale.as_ptr(), &mut tf);
-        }
-        tf
+        let hr = (vtbl::<IDWriteFactoryV>(wf).create_text_format)(
+            wf, name.as_ptr(), null_mut(), 400, 0, 5, size, locale.as_ptr(), &mut tf);
+        release(wf);
+        if hr != 0 { null_mut() } else { tf }
     }
 
     unsafe fn new(size: f32, family: &str) -> Option<Self> {
         const SS: i32 = 256;
-        let mut wf = null_mut();
-        if DWriteCreateFactory(0, &IID_WRITE_FACTORY, &mut wf) != 0 || wf.is_null() { return None; }
-        let mut coll = null_mut();
-        let wfv = vtbl::<IDWriteFactoryV>(wf);
-        if (wfv.get_system_font_collection)(wf, &mut coll, 0) != 0 || coll.is_null() {
-            release(wf); return None;
-        }
-        let tf = Self::make_tf(wf, coll, family, size);
-        if tf.is_null() { release(coll); release(wf); return None; }
+        let tf = Self::make_tf(family, size);
+        if tf.is_null() { return None; }
 
         let mut df = null_mut();
         if D2D1CreateFactory(0, &IID_D2D_FACTORY, null_mut(), &mut df) != 0 || df.is_null() {
-            release(tf); release(coll); release(wf); return None;
+            release(tf); return None;
         }
         let props = D2D1_RENDER_TARGET_PROPERTIES {
             rt_type: 0,
@@ -826,7 +857,7 @@ impl GlyphRaster {
         };
         let mut rt = null_mut();
         if (vtbl::<ID2D1FactoryV>(df).create_dc_render_target)(df, &props, &mut rt) != 0 || rt.is_null() {
-            release(df); release(tf); release(coll); release(wf); return None;
+            release(df); release(tf); return None;
         }
         release(df);
 
@@ -839,22 +870,14 @@ impl GlyphRaster {
         let mut bits: *mut c_void = null_mut();
         let hbm = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
         if hbm.is_null() || bits.is_null() {
-            DeleteDC(hdc); release(rt); release(tf); release(coll); release(wf); return None;
+            DeleteDC(hdc); release(rt); release(tf); return None;
         }
         SelectObject(hdc, hbm);
         let rc = RECT { left: 0, top: 0, right: SS, bottom: SS };
         let rv = vtbl::<ID2D1RenderTargetV>(rt);
         (vtbl::<ID2D1DCRenderTargetV>(rt).bind_dc)(rt, hdc, &rc);
         (rv.set_text_antialias_mode)(rt, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        Some(Self { wf, coll, tf, rt, hdc, hbm, bits })
-    }
-
-    unsafe fn set_family(&mut self, family: &str, size: f32) -> bool {
-        let tf = Self::make_tf(self.wf, self.coll, family, size);
-        if tf.is_null() { return false; }
-        if !self.tf.is_null() { release(self.tf); }
-        self.tf = tf;
-        true
+        Some(Self { tf, rt, hdc, hbm, bits })
     }
 
     unsafe fn render(&self, ch: &str, color: [u8; 3]) -> Option<EmojiSprite> {
@@ -902,8 +925,6 @@ impl Drop for GlyphRaster {
             DeleteObject(self.hbm); DeleteDC(self.hdc);
             if !self.rt.is_null() { release(self.rt); }
             if !self.tf.is_null() { release(self.tf); }
-            if !self.coll.is_null() { release(self.coll); }
-            if !self.wf.is_null() { release(self.wf); }
         }
     }
 }
@@ -977,6 +998,7 @@ unsafe fn font_char_pool(family: &str) -> Vec<String> {
 /// 按需栅格化 + 槽位缓存：启动只渲染 1 个图标，其余随用随画
 struct GlyphCache {
     raster: Option<GlyphRaster>,
+    family: String,
     emoji_mode: bool,
     pool: Vec<String>,
     remaining: Vec<String>,
@@ -987,23 +1009,43 @@ struct GlyphCache {
 }
 
 impl GlyphCache {
-    unsafe fn new(tray: Option<EmojiSprite>) -> Self {
-        let mut c = Self {
-            raster: GlyphRaster::new(128.0, "Segoe UI Emoji"),
+    unsafe fn new() -> Self {
+        Self {
+            raster: None,
+            family: "Segoe UI Emoji".to_string(),
             emoji_mode: true,
             pool: EMOJI_CHARS.iter().map(|s| s.to_string()).collect(),
             remaining: EMOJI_CHARS[1..].iter().map(|s| s.to_string()).collect(),
             chars: vec![None; GLYPH_SLOTS], pending: VecDeque::new(),
             next: 0, rng: 0x9E37_79B9_7F4A_7C15,
-        };
+        }
+    }
+    /// 仅在有待栅格化字符时持有 D2D/DWrite；渲染完立即释放（每个彩色字形约 5.6MB 缓存）
+    unsafe fn ensure_raster(&mut self) -> bool {
+        if self.raster.is_none() {
+            self.raster = GlyphRaster::new(128.0, &self.family);
+        }
+        self.raster.is_some()
+    }
+    unsafe fn maybe_drop_raster(&mut self) {
+        if self.pending.is_empty() { self.raster = None; }
+    }
+    unsafe fn render_tray(&mut self) -> Option<EmojiSprite> {
+        if !self.ensure_raster() { return None; }
+        let sp = self.raster.as_ref().and_then(|r| r.render("🔥", [255, 255, 255]));
+        self.maybe_drop_raster();
+        sp
+    }
+    unsafe fn init_tray_sprite(&mut self, tray: Option<EmojiSprite>) {
+        // 启动只上传托盘 1 个字形，其余 35 个在空闲帧分摊，避免一次性占用 DWM 合成线程
+        fx_comp_upload_begin();
         if let Some(sp) = &tray {
             fx_comp_upload_sprite(0, sp.w as i32, sp.h as i32, sp.data.as_ptr());
-            c.chars[0] = Some("🔥".to_string());
-            c.next = 1;
+            self.chars[0] = Some("🔥".to_string());
+            self.next = 1;
         }
-        // 剩余 35 个在空闲帧分摊栅格化（约 0.3s 铺满），启动瞬间不阻塞
-        c.enqueue(EMOJI_CHARS.len() - 1);
-        c
+        fx_comp_upload_end();
+        self.enqueue(EMOJI_CHARS.len() - 1);
     }
     fn rand(&mut self) -> u64 {
         self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
@@ -1045,7 +1087,8 @@ impl GlyphCache {
         ready.truncate(n);
         ready
     }
-    unsafe fn tick(&mut self, max: usize) {
+    unsafe fn tick_inner(&mut self, max: usize) {
+        if self.pending.is_empty() || !self.ensure_raster() { return; }
         let mut done = 0;
         while done < max {
             let Some((idx, ch, color)) = self.pending.pop_front() else { break; };
@@ -1057,22 +1100,27 @@ impl GlyphCache {
                 self.chars[idx] = None;
             }
         }
+        self.maybe_drop_raster();
+    }
+    unsafe fn tick(&mut self, max: usize) {
+        if self.pending.is_empty() { return; }
+        fx_comp_upload_begin();
+        self.tick_inner(max);
+        fx_comp_upload_end();
     }
     unsafe fn set_font_level(&mut self, lv: u32) {
         let family = if lv == 0 { None } else {
             system_font_names().get((lv - 1) as usize).cloned()
         };
+        self.raster = None;
+        self.family = family.clone().unwrap_or_else(|| "Segoe UI Emoji".to_string());
+        if !self.ensure_raster() { return; }
         self.emoji_mode = family.is_none();
-        if let Some(name) = &family {
-            let ok = self.raster.as_mut().map(|r| r.set_family(name, 128.0)).unwrap_or(false);
-            if !ok { return; }
-            self.pool = font_char_pool(name);
+        self.pool = if let Some(name) = &family {
+            font_char_pool(name)
         } else {
-            if let Some(r) = &mut self.raster {
-                if !r.set_family("Segoe UI Emoji", 128.0) { return; }
-            } else { return; }
-            self.pool = EMOJI_CHARS.iter().map(|s| s.to_string()).collect();
-        }
+            EMOJI_CHARS.iter().map(|s| s.to_string()).collect()
+        };
         self.chars = vec![None; GLYPH_SLOTS];
         self.pending.clear();
         self.next = 0;
@@ -1080,6 +1128,8 @@ impl GlyphCache {
             EMOJI_CHARS[1..].iter().map(|s| s.to_string()).collect()
         } else { vec![] };
         self.enqueue(6);
+        self.tick_inner(6);
+        self.maybe_drop_raster();
     }
     fn has_pending(&self) -> bool { !self.pending.is_empty() }
 }
@@ -1177,53 +1227,6 @@ unsafe fn set_tray_state(nid: &mut NOTIFYICONDATAW, on: bool, icons: (*mut c_voi
     Shell_NotifyIconW(NIM_MODIFY, nid);
 }
 
-/// 双线性插值旋转贴图（sprite 与 buf 均为预乘 BGRA）
-unsafe fn blit_emoji(buf: &mut [u8], bw: usize, bh: usize, sp: &EmojiSprite,
-                     cx: f32, cy: f32, size: f32, ang: f32, alpha: f32) {
-    if alpha <= 0.01 || sp.w == 0 || sp.h == 0 { return; }
-    let scale = size / sp.h as f32;
-    if scale <= 0.0 { return; }
-    let cs = ang.cos(); let sn = ang.sin();
-    let reach = (size * (sp.w as f32 / sp.h as f32).max(1.0) * 0.75) as i32 + 3;
-    let x0 = (cx - reach as f32) as i32; let x1 = (cx + reach as f32) as i32;
-    let y0 = (cy - reach as f32) as i32; let y1 = (cy + reach as f32) as i32;
-    let hw = sp.w as f32 * 0.5; let hh = sp.h as f32 * 0.5;
-    let sw = sp.w as i32; let sh = sp.h as i32;
-    for y in y0.max(0)..y1.min(bh as i32) {
-        for x in x0.max(0)..x1.min(bw as i32) {
-            let dx = x as f32 + 0.5 - cx; let dy = y as f32 + 0.5 - cy;
-            let lx = dx * cs + dy * sn; let ly = -dx * sn + dy * cs;
-            let fx = lx / scale + hw - 0.5; let fy = ly / scale + hh - 0.5;
-            let ix = fx.floor() as i32; let iy = fy.floor() as i32;
-            let tx = fx - ix as f32; let ty = fy - iy as f32;
-            if ix < -1 || iy < -1 || ix >= sw || iy >= sh { continue; }
-            let mut c = [0f32; 4];
-            let wts = [(1.0 - tx) * (1.0 - ty), tx * (1.0 - ty),
-                       (1.0 - tx) * ty, tx * ty];
-            let offs = [(0, 0), (1, 0), (0, 1), (1, 1)];
-            for (k, &(ox, oy)) in offs.iter().enumerate() {
-                let sx = ix + ox; let sy = iy + oy;
-                if sx < 0 || sy < 0 || sx >= sw || sy >= sh { continue; }
-                let si = (sy as usize * sp.w + sx as usize) * 4;
-                let wt = wts[k];
-                c[0] += sp.data[si] as f32 * wt;
-                c[1] += sp.data[si + 1] as f32 * wt;
-                c[2] += sp.data[si + 2] as f32 * wt;
-                c[3] += sp.data[si + 3] as f32 * wt;
-            }
-            let sa = c[3] / 255.0 * alpha;
-            if sa <= 0.004 { continue; }
-            let bi = (y as usize * bw + x as usize) * 4;
-            if bi + 3 >= buf.len() { continue; }
-            let inv = 1.0 - sa;
-            for ch in 0..3 {
-                buf[bi + ch] = (c[ch] * alpha + buf[bi + ch] as f32 * inv).min(255.0) as u8;
-            }
-            buf[bi + 3] = (sa * 255.0 + buf[bi + 3] as f32 * inv).min(255.0) as u8;
-        }
-    }
-}
-
 // ---------- 特效状态 ----------
 struct PileMeta {
     hold: f32,     // 接触后停留帧数，之后开始淡出
@@ -1314,19 +1317,19 @@ impl FxState {
         // 光标处清亮光核：每次按键在真实位置炸开
         self.sparks.push(Spark { bx: tx, by: ty, life: 1.0, color: accent,
             rad: 24.0 + (self.combo.min(30) as f32) * 0.50 });
-        if self.sparks.len() > 12 { self.sparks.remove(0); }
+        if self.sparks.len() > 6 { self.sparks.remove(0); }
 
         if self.tier > 0 {
             let wc = if del { [255, 100, 90] } else if enter { [255, 230, 120] } else { [140, 225, 255] };
             self.waves.push(Wave { bx: tx, by: ty, r: 5.0,
                 vr: 3.2 + self.combo as f32 * 0.08, life: 1.0, color: wc });
-            if self.waves.len() > 16 { self.waves.remove(0); }
+            if self.waves.len() > 6 { self.waves.remove(0); }
         }
 
         // 3~6 个原生彩色 emoji（可落底堆叠）+ 清亮光丝火花
         let pile_on = PILE.load(Ordering::Relaxed);
         let n_emoji = (3 + self.combo / 12).min(6) as usize;
-        let n_spark = (8 + self.combo / 5).min(18) as usize;
+        let n_spark = (4 + self.combo / 8).min(10) as usize;
         if !cache.emoji_mode { cache.enqueue(n_emoji); }
         let picks = cache.picks(n_emoji);
         for k in 0..(n_emoji + n_spark) {
@@ -1343,7 +1346,7 @@ impl FxState {
             } else {
                 [[255, 235, 160], [130, 235, 255], [255, 140, 210], [180, 255, 170], [190, 190, 255], [255, 255, 255]][cidx]
             };
-            let mut vx; let mut vy; let mut decay;
+            let vx; let vy; let decay;
             let pile = if is_emoji && pile_on {
                 // 先向四周四散，再只受重力下落；落点由实际落下的 x 决定，不预设目标
                 let d = 14.0 + self.f01() * 26.0;
@@ -1384,118 +1387,6 @@ impl FxState {
                 }
             }
         }
-    }
-}
-
-// ---------- 像素绘制（预乘 alpha，BGRA，加色为主） ----------
-#[inline]
-unsafe fn add_px(buf: &mut [u8], w: usize, h: usize, x: i32, y: i32, c: [u8; 3], a: f32) {
-    if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 || a <= 0.0 { return; }
-    let idx = ((y as usize) * w + x as usize) * 4;
-    if idx + 3 >= buf.len() { return; }
-    let av = (a.clamp(0.0, 1.0) * 255.0) as u16;
-    buf[idx]     = buf[idx].saturating_add((c[2] as u16 * av / 255) as u8);
-    buf[idx + 1] = buf[idx + 1].saturating_add((c[1] as u16 * av / 255) as u8);
-    buf[idx + 2] = buf[idx + 2].saturating_add((c[0] as u16 * av / 255) as u8);
-    buf[idx + 3] = buf[idx + 3].saturating_add(av as u8);
-}
-
-unsafe fn draw_glow(buf: &mut [u8], w: usize, h: usize, cx: f32, cy: f32,
-                    rad: f32, c: [u8; 3], a: f32) {
-    let r = rad.ceil() as i32 + 1;
-    for y in ((cy - r as f32) as i32).max(0)..((cy + r as f32) as i32).min(h as i32) {
-        for x in ((cx - r as f32) as i32).max(0)..((cx + r as f32) as i32).min(w as i32) {
-            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-            if d > rad { continue; }
-            let t = 1.0 - d / rad;
-            add_px(buf, w, h, x, y, c, a * t * t);
-        }
-    }
-}
-
-/// 细锐扩散环
-unsafe fn draw_wave(buf: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, r: f32,
-                    thick: f32, c: [u8; 3], a: f32) {
-    let reach = r + thick + 2.0;
-    let x0 = (cx - reach) as i32; let x1 = (cx + reach) as i32;
-    let y0 = (cy - reach) as i32; let y1 = (cy + reach) as i32;
-    for y in y0.max(0)..y1.min(h as i32) {
-        for x in x0.max(0)..x1.min(w as i32) {
-            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-            let diff = (d - r).abs();
-            if diff <= thick * 0.5 { add_px(buf, w, h, x, y, c, a * (1.0 - diff / (thick * 0.5))); }
-        }
-    }
-}
-
-/// 细亮光丝（沿速度方向画连续线段，取代单像素噪点）
-unsafe fn draw_streak(buf: &mut [u8], w: usize, h: usize,
-                      x: f32, y: f32, dx: f32, dy: f32, c: [u8; 3], a: f32) {
-    let steps = 6;
-    for k in 0..steps {
-        let t = k as f32 / steps as f32;
-        let px = x - dx * t; let py = y - dy * t;
-        let aa = a * (1.0 - t);
-        add_px(buf, w, h, px as i32, py as i32, [255, 255, 255], aa * 0.85);
-        add_px(buf, w, h, px as i32, py as i32 + 1, c, aa * 0.55);
-        add_px(buf, w, h, px as i32 + 1, py as i32, c, aa * 0.35);
-    }
-}
-
-/// 按键瞬间的十字星芒（清亮焦点）
-unsafe fn draw_cross(buf: &mut [u8], w: usize, h: usize, cx: f32, cy: f32, len: f32, a: f32) {
-    let n = len.ceil() as i32;
-    for k in -n..=n {
-        let t = 1.0 - (k.abs() as f32) / (n as f32 + 1.0);
-        let aa = a * t * t;
-        add_px(buf, w, h, cx as i32 + k, cy as i32, [255, 255, 255], aa);
-        add_px(buf, w, h, cx as i32, cy as i32 + k, [255, 255, 255], aa);
-    }
-}
-
-/// 全虚拟屏 32bpp top-down DIB（无 bbox 裁剪，粒子自由扩散）
-struct Canvas {
-    hdc: HDC,
-    hbmp: HBITMAP,
-    buf: &'static mut [u8],
-    w: usize,
-    h: usize,
-}
-
-impl Canvas {
-    unsafe fn new(w: usize, h: usize) -> Option<Self> {
-        let hdc = CreateCompatibleDC(null_mut());
-        let mut bi: BITMAPINFO = zeroed();
-        bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = w as i32;
-        bi.bmiHeader.biHeight = -(h as i32);
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = BI_RGB;
-        let mut bits: *mut c_void = null_mut();
-        let hbmp = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if hbmp.is_null() || bits.is_null() { DeleteDC(hdc); return None; }
-        SelectObject(hdc, hbmp);
-        let buf = std::slice::from_raw_parts_mut(bits as *mut u8, w * h * 4);
-        Some(Self { hdc, hbmp, buf, w, h })
-    }
-    fn clear(&mut self) {
-        unsafe { std::ptr::write_bytes(self.buf.as_mut_ptr(), 0, self.buf.len()); }
-    }
-    fn clear_region(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
-        let (cw, ch) = (self.w as i32, self.h as i32);
-        let (x0, x1) = (x0.max(0).min(cw) as usize, x1.max(0).min(cw) as usize);
-        let (y0, y1) = (y0.max(0).min(ch) as usize, y1.max(0).min(ch) as usize);
-        if x1 <= x0 || y1 <= y0 { return; }
-        for y in y0..y1 {
-            let a = (y * self.w + x0) * 4;
-            let b = (y * self.w + x1) * 4;
-            unsafe { std::ptr::write_bytes(self.buf.as_mut_ptr().add(a), 0, b - a); }
-        }
-    }
-    unsafe fn destroy(self) {
-        DeleteObject(self.hbmp);
-        DeleteDC(self.hdc);
     }
 }
 
@@ -1643,7 +1534,7 @@ fn render_frame(state: &mut FxState) {
     let (ox, oy) = (sx as f32, sy as f32);
     state.win = (state.desk.x + sx, state.desk.y + sy);
 
-    let mut items: Vec<FxItem> = Vec::with_capacity(256);
+    let mut items: Vec<FxItem> = Vec::with_capacity(512);
     let mut push = |kind: u32, x: f32, y: f32, x2: f32, y2: f32,
                     r: f32, w: f32, angle: f32, alpha: f32, color: [u8; 3], sprite: u32| {
         let rgb = color[0] as u32 | ((color[1] as u32) << 8) | ((color[2] as u32) << 16);
@@ -1653,16 +1544,12 @@ fn render_frame(state: &mut FxState) {
         });
     };
 
-    // 光核：柔光 + 亮核 + 白色中心 + 十字星芒 + 扩散环
+    // 光核：柔光 + 亮核 + 扩散环（3 个 visual，减少 DWM 合成开销）
     for s in &state.sparks {
         let (x, y, a) = (s.bx, s.by, s.life);
         let rad = (s.rad * a).max(1.0);
-        push(0, x, y, 0., 0., rad, 0., 0., a * 0.30, s.color, 0);
-        push(0, x, y, 0., 0., (rad * 0.55).max(1.0), 0., 0., a * 0.42, s.color, 0);
-        push(0, x, y, 0., 0., 6.0 * a + 2.0, 0., 0., a * 0.90, [255, 255, 255], 0);
-        let cr = 16.0 * a + 4.0;
-        push(2, x - cr, y, x + cr, y, 0., 1.4, 0., a * 0.85, [255, 255, 255], 0);
-        push(2, x, y - cr, x, y + cr, 0., 1.4, 0., a * 0.85, [255, 255, 255], 0);
+        push(0, x, y, 0., 0., rad, 0., 0., a * 0.36, s.color, 0);
+        push(0, x, y, 0., 0., 5.0 * a + 2.0, 0., 0., a * 0.90, [255, 255, 255], 0);
         push(1, x, y, 0., 0., (1.0 - a) * s.rad * 1.55 + 5.0, 2.2, 0., a * 0.85, [255, 255, 255], 0);
     }
 
@@ -1777,9 +1664,9 @@ fn main() {
         SetWindowPos(hwnd, -1, desk.x + 1, desk.y + 1, bw as i32 - 2, bh as i32 - 2, 0);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
-        let tray_raster = GlyphRaster::new(128.0, "Segoe UI Emoji");
-        let tray_sprite = tray_raster.as_ref().and_then(|r| r.render("🔥", [255, 255, 255]));
-        drop(tray_raster);
+        // 单个 DWrite/D2D 栅格器同时服务托盘图标与运行时字形缓存
+        let mut cache = GlyphCache::new();
+        let tray_sprite = cache.render_tray();
         if tray_sprite.is_none() {
             let msg: Vec<u16> = "未找到 Segoe UI Emoji 字体，请安装或更新 Windows 字体后重启。\0".encode_utf16().collect();
             let cap: Vec<u16> = "Typing FX\0".encode_utf16().collect();
@@ -1811,7 +1698,7 @@ fn main() {
             if let Some(t) = &tray_off { t.destroy(); }
             DestroyWindow(hwnd); return;
         }
-        let mut cache = GlyphCache::new(tray_sprite);
+        cache.init_tray_sprite(tray_sprite);
         if font != 0 { cache.set_font_level(font); }
 
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hinst, 0);
@@ -1848,7 +1735,8 @@ fn main() {
                 continue;
             }
             let spent = frame_start.elapsed();
-            let target = Duration::from_millis(25);
+            // 30fps：打字特效非精密动画，相比 40fps 少 25% DWM 合成提交
+            let target = Duration::from_millis(33);
             if spent < target { std::thread::sleep(target - spent); }
         }
         HW.store(0, Ordering::Relaxed);

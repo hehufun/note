@@ -19,7 +19,9 @@ typedef struct FxItem {
 
 int fx_comp_init(void* hwnd, int desk_x, int desk_y, int desk_w, int desk_h);
 void fx_comp_shutdown(void);
+int fx_comp_upload_begin(void);
 int fx_comp_upload_sprite(uint32_t idx, int w, int h, const uint8_t* bgra);
+void fx_comp_upload_end(void);
 void fx_comp_clear(void);
 int fx_comp_frame(const FxItem* items, int count);
 
