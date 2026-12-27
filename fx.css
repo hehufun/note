@@ -393,3 +393,104 @@ body.hit.combo .wrap {
   0%   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
   100% { opacity: 0; transform: translate(calc(-50% + var(--x)),calc(-50% + var(--y) + 40px)) scale(.2) rotate(var(--t)); }
 }
+
+/* 作画系低频特效：两色 + 描边，靠缩小/变细离场（无淡出、无模糊、无常驻动画） */
+.sk-layer {
+  --sk-fill: light-dark(#fff,#faf8ff);
+  --sk-shade: light-dark(#b8b3ff,#c8c4ff);
+  --sk-line: light-dark(#5a4fd8,#9a90ff);
+  --sk-acc: #ff5fa8;
+  position: fixed;
+  inset: 0;
+  z-index: 89;
+  pointer-events: none;
+}
+.sk-layer > * { position: fixed; pointer-events: none; }
+.wrap.noring ~ .sk-layer { display: none; }
+.kind-del { --sk-line: #ff3b5c; --sk-shade: #ffd0d8; --sk-acc: #ff453a; }
+
+/* 手绘冲击星：描边 + 阴影色 + 主色三层 clip-path */
+.sk-burst {
+  width: var(--sk-s);
+  height: var(--sk-s);
+  margin-left: calc(var(--sk-s) * -.5);
+  margin-top: calc(var(--sk-s) * -.5);
+  animation: skBurst .42s cubic-bezier(.2,1.15,.3,1) both;
+}
+.sk-burst i {
+  position: absolute;
+  inset: 0;
+  clip-path: var(--sk-p);
+}
+.sk-burst .o { background: var(--sk-line); transform: scale(1.08); }
+.sk-burst .s { background: var(--sk-shade); transform: translate(3px,3px); }
+.sk-burst .f { background: var(--sk-fill); transform: translate(-1.5px,-1.5px); }
+@keyframes skBurst {
+  0%   { transform: scale(0) rotate(-18deg); }
+  28%  { transform: scale(1.18) rotate(6deg); }
+  55%  { transform: scale(.96) rotate(0); }
+  100% { transform: scale(0) rotate(10deg); }
+}
+
+/* 放射速度线：先拉长再变细消失 */
+.sk-lines i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--l);
+  height: var(--w);
+  background: var(--sk-line);
+  clip-path: polygon(0 50%,100% 0,100% 100%);
+  transform-origin: 0 50%;
+  animation: skLine .3s cubic-bezier(.1,.7,.2,1) var(--d,0s) both;
+}
+@keyframes skLine {
+  0%   { transform: rotate(var(--a)) translateX(var(--r)) scaleX(0) scaleY(1); }
+  35%  { transform: rotate(var(--a)) translateX(var(--r)) scaleX(1) scaleY(1); }
+  100% { transform: rotate(var(--a)) translateX(var(--r)) scaleX(.08) scaleY(0); }
+}
+
+/* 弧形斩击 */
+.sk-slash {
+  width: var(--sk-s);
+  height: calc(var(--sk-s) * .6);
+  margin-left: calc(var(--sk-s) * -.5);
+  margin-top: calc(var(--sk-s) * -.3);
+  border-radius: 50%;
+  border-top: 7px solid var(--sk-acc);
+  transform: rotate(var(--a)) scaleX(0);
+  animation: skSlash .36s cubic-bezier(.12,.8,.2,1) both;
+}
+.sk-slash::after {
+  content: "";
+  position: absolute;
+  left: 4%; right: 4%; top: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--sk-fill);
+}
+@keyframes skSlash {
+  0%   { transform: rotate(var(--a)) scaleX(0) scaleY(.4); }
+  32%  { transform: rotate(var(--a)) scaleX(1.08) scaleY(1); }
+  100% { transform: rotate(var(--a)) scaleX(.04) scaleY(.15); }
+}
+
+/* 四角星芒 */
+.sk-kira {
+  width: var(--sk-s);
+  height: var(--sk-s);
+  margin-left: calc(var(--sk-s) * -.5);
+  margin-top: calc(var(--sk-s) * -.5);
+  background: var(--sk-acc);
+  clip-path: polygon(50% 0,57% 43%,100% 50%,57% 57%,50% 100%,43% 57%,0 50%,43% 43%);
+  animation: skKira .44s ease-out both;
+}
+@keyframes skKira {
+  0%   { transform: scale(0) rotate(-30deg); }
+  38%  { transform: scale(1.25) rotate(4deg); }
+  100% { transform: scale(0) rotate(28deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-layer { display: none; }
+}

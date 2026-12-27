@@ -35,6 +35,11 @@
   trophy.innerHTML = '<div class="cup">🏆</div><div class="stars"></div>';
   document.body.appendChild(trophy);
 
+  // 作画系效果层（sakuga 风格）：独立于卡片，CSS 动画 + animationend 自清，不随每键触发
+  var skLayer = document.createElement("div");
+  skLayer.className = "sk-layer";
+  document.body.appendChild(skLayer);
+
   // 跑马灯尺寸：用卡片对角线作为旋转层直径
   var ringW = 0, ringH = 0;
   function sizeRing() {
@@ -205,11 +210,63 @@
     if (this.parentNode) this.parentNode.removeChild(this);
   }
 
+  // ── 作画系原语：两色 + 描边，靠缩小/变细离场，不做淡出 ──
+  var skOff = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function skSpawn(el, life) {
+    if (skOff || wrap.classList.contains("noring")) return;
+    skLayer.appendChild(el);
+    el.addEventListener("animationend", function (e) {
+      if (e.target === el) fxDone.call(el);
+    });
+    setTimeout(function () { fxDone.call(el); }, life + 120);
+  }
+  function skStarPoly(n, inner) {
+    var pts = [];
+    for (var i = 0; i < n * 2; i++) {
+      var a = (i / (n * 2)) * Math.PI * 2 - Math.PI / 2;
+      var r = (i % 2 ? inner : 1) * (0.86 + Math.random() * 0.28);
+      pts.push((50 + Math.cos(a) * r * 47).toFixed(1) + "% " + (50 + Math.sin(a) * r * 47).toFixed(1) + "%");
+    }
+    return "polygon(" + pts.join(",") + ")";
+  }
+  function skBurst(x, y, size, kind) {
+    var d = document.createElement("div");
+    d.className = "sk-burst" + (kind === "del" ? " kind-del" : "");
+    d.style.cssText = "left:" + x.toFixed(1) + "px;top:" + y.toFixed(1) + "px;--sk-p:" + skStarPoly(11 + (Math.random() * 4 | 0), .42) + ";--sk-s:" + size.toFixed(0) + "px";
+    d.innerHTML = "<i class=\"o\"></i><i class=\"s\"></i><i class=\"f\"></i>";
+    skSpawn(d, 420);
+  }
+  function skLines(x, y, n, kind) {
+    var d = document.createElement("div");
+    d.className = "sk-lines" + (kind === "del" ? " kind-del" : "");
+    var html = "";
+    for (var i = 0; i < n; i++) {
+      var a = (i / n) * Math.PI * 2 + (Math.random() - .5) * .3;
+      html += "<i style=\"--a:" + a.toFixed(3) + "rad;--r:" + (24 + Math.random() * 32).toFixed(0) + "px;--l:" + (28 + Math.random() * 48).toFixed(0) + "px;--w:" + (2 + Math.random() * 2.5).toFixed(1) + "px;--d:" + (Math.random() * .06).toFixed(3) + "s\"></i>";
+    }
+    d.style.cssText = "left:" + x.toFixed(1) + "px;top:" + y.toFixed(1) + "px";
+    d.innerHTML = html;
+    skSpawn(d, 380);
+  }
+  function skSlash(x, y, ang, size, kind) {
+    var d = document.createElement("div");
+    d.className = "sk-slash" + (kind === "del" ? " kind-del" : "");
+    d.style.cssText = "left:" + x.toFixed(1) + "px;top:" + y.toFixed(1) + "px;--a:" + ang.toFixed(2) + "rad;--sk-s:" + size.toFixed(0) + "px";
+    skSpawn(d, 380);
+  }
+  function skKira(x, y, size) {
+    var d = document.createElement("div");
+    d.className = "sk-kira";
+    d.style.cssText = "left:" + x.toFixed(1) + "px;top:" + y.toFixed(1) + "px;--sk-s:" + size.toFixed(0) + "px";
+    skSpawn(d, 440);
+  }
+
   // 大特效独占窗口：清空已有粒子 + 1.6s 内不发射新粒子，给动画腾出空间
   var fxMute = 0;
   function clearSpace(now) {
     fxMute = now + 1600;
     while (fx.firstChild) fx.removeChild(fx.firstChild);
+    while (skLayer.firstChild) skLayer.removeChild(skLayer.firstChild);
   }
 
   // 全屏大爆炸：删空正文 / 一次打出很多 / 一次删掉很多
@@ -232,6 +289,11 @@
     blast.className = "blast on kind-" + kind;
     clearTimeout(blastTimer);
     blastTimer = setTimeout(function () { blast.className = "blast"; }, 1150);
+    var cx = innerWidth / 2, cy = innerHeight / 2;
+    skBurst(cx, cy, kind === "del" ? 220 : 190, kind);
+    skLines(cx, cy, 12, kind);
+    if (kind === "del") skSlash(cx, cy, -0.62, Math.min(innerWidth, innerHeight) * .5, "del");
+    else { skKira(cx - 90, cy - 70, 58); skKira(cx + 100, cy + 60, 44); }
     for (var k = 0; k < 48; k++) {
       var q = document.createElement("i");
       var a = Math.random() * Math.PI * 2, dist = 34 + Math.random() * 92;
@@ -259,12 +321,17 @@
     trophy.classList.add("on");
     clearTimeout(trophyTimer);
     trophyTimer = setTimeout(function () { trophy.classList.remove("on"); }, 1400);
+    var tx = innerWidth / 2, ty = innerHeight * .42;
+    skBurst(tx, ty, 150, "add");
+    skLines(tx, ty, 9, "add");
+    skKira(tx - 110, ty - 40, 56);
+    skKira(tx + 120, ty + 30, 48);
   }
 
   // 连击难度：整体抬高；COMBO_MS 越小越难维持，LV1/LV2/CAP 越高越难触发
   var COMBO_MS = 300, LV1 = 46, LV2 = 96, COMBO_CAP = 166;
   // 批量判定：单次变化字数 >= BULK_N 触发大爆炸
-  var BULK_N = 5, lastLen = 0, starCount = 0;
+  var BULK_N = 5, lastLen = 0, starCount = 0, lastTier = 0;
 
   // 打字特效：按连击分三级，class 交给 CSS 决定叠哪些效果
   //   Lv0 combo<LV1   只有粒子
@@ -320,6 +387,15 @@
     }
 
     var rc = caretRect();
+    // 升阶瞬间触发一次作画系冲击，不进入逐字粒子路径
+    var tierIdx = fxCombo >= LV2 ? 2 : fxCombo >= LV1 ? 1 : 0;
+    if (tierIdx > lastTier && !bulk && !hold && rc && now >= fxMute) {
+      var sx = rc.left + 4, sy = rc.top + (rc.height || 30) / 2;
+      skBurst(sx, sy, tierIdx === 2 ? 132 : 92, del ? "del" : "add");
+      skLines(sx, sy, tierIdx === 2 ? 9 : 6, del ? "del" : "add");
+      if (tierIdx === 2) skKira(sx + 42, sy - 28, 40);
+    }
+    lastTier = tierIdx;
     if (rc && now >= fxMute) {
       var wr = wrap.getBoundingClientRect();
       var x = Math.max(2, Math.min(wr.width - 3, rc.left - wr.left - 1));
