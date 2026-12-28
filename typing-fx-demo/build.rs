@@ -3,6 +3,7 @@ fn main() {
     println!("cargo:rerun-if-changed=icon.rc");
     println!("cargo:rerun-if-changed=src/composition.cpp");
     println!("cargo:rerun-if-changed=src/composition.h");
+    println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -12,11 +13,26 @@ fn main() {
         .map(std::path::PathBuf::from)
         .or_else(find_rc);
     if let Some(rc) = rc {
+        // 版本号唯一来源 Cargo.toml：同时注入资源表与 Rust 的 env!("CARGO_PKG_VERSION")
+        let ver = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+        let short = format!("{}.{}",
+            std::env::var("CARGO_PKG_VERSION_MAJOR").unwrap_or_default(),
+            std::env::var("CARGO_PKG_VERSION_MINOR").unwrap_or_default());
+        let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+        let ico = std::path::Path::new(&manifest).join("icon.ico")
+            .to_string_lossy().replace('\\', "\\\\");
+        let rc_src = std::fs::read_to_string("icon.rc").unwrap_or_default()
+            .replace("__ICON__", &ico)
+            .replace("__COMMAVER__", &ver.replace('.', ","))
+            .replace("__FULLVER__", &format!("{}.0", ver))
+            .replace("__VER__", &short);
+        let rc_file = out.join("icon.rc");
+        let _ = std::fs::write(&rc_file, rc_src);
         let res = out.join("icon.res");
         let status = std::process::Command::new(&rc)
             .arg("/nologo")
             .arg(format!("/fo{}", res.display()))
-            .arg("icon.rc")
+            .arg(&rc_file)
             .status();
         match status {
             Ok(s) if s.success() => println!("cargo:rustc-link-arg={}", res.display()),

@@ -41,6 +41,7 @@ static ContainerVisual g_root{ nullptr };
 static DesktopWindowTarget g_target{ nullptr };
 static CompositionGraphicsDevice g_gfx{ nullptr };
 static int g_desk_x = 0, g_desk_y = 0;
+static bool g_sw = false; // WARP 软件渲染：主循环降帧以减轻鼠标/DWM 负担
 
 struct Sprite {
     CompositionSurfaceBrush brush{ nullptr };
@@ -147,13 +148,13 @@ static void ensure_lines(size_t n) {
     }
 }
 
-static void ensure_emoji(size_t n) {
-    while (g_emoji_pool.size() < n) {
+static void ensure_emoji(std::vector<EmojiSlot>& pool, size_t n) {
+    while (pool.size() < n) {
         EmojiSlot s;
         s.visual = g_comp.CreateSpriteVisual();
         s.visual.IsVisible(false);
         g_root.Children().InsertAtTop(s.visual);
-        g_emoji_pool.push_back(std::move(s));
+        pool.push_back(std::move(s));
     }
 }
 
@@ -183,6 +184,7 @@ extern "C" int fx_comp_init(void* hwnd, int desk_x, int desk_y, int desk_w, int 
         HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
                                        nullptr, 0, D3D11_SDK_VERSION, d3d.put(), nullptr, nullptr);
         if (FAILED(hr) || !d3d) {
+            g_sw = true;
             hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
                                    nullptr, 0, D3D11_SDK_VERSION, d3d.put(), nullptr, nullptr);
         }
@@ -208,7 +210,7 @@ extern "C" int fx_comp_init(void* hwnd, int desk_x, int desk_y, int desk_w, int 
                 }
             }
         }
-        return g_target ? 1 : 0;
+        return g_target ? (g_sw ? 2 : 1) : 0;
     } catch (...) {
         return 0;
     }
@@ -272,7 +274,7 @@ extern "C" int fx_comp_frame(const FxItem* items, int count) {
         ensure_pool(g_fill_pool, n_fill, false);
         ensure_pool(g_stroke_pool, n_stroke, true);
         ensure_lines(n_line);
-        ensure_emoji(n_emoji);
+        ensure_emoji(g_emoji_pool, n_emoji);
         sync_visible(n_fill, n_stroke, n_line, n_emoji);
 
         size_t fi = 0, si = 0, li = 0, ei = 0;
