@@ -4,7 +4,9 @@
 
 use crate::*;
 use std::collections::HashMap;
-use std::sync::{OnceLock, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::thread::JoinHandle;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -87,6 +89,29 @@ extern "system" {
     fn UpdateLayeredWindowIndirect(hwnd: HWND, info: *const ULWInfo) -> i32;
 }
 
+/// 单帧分片任务：各片只写互不重叠的行区间 [clip_y0, clip_y1)
+#[derive(Clone, Copy)]
+struct Job {
+    buf: *mut u8,
+    buf_len: usize,
+    stride: usize,
+    items: *const FxItem,
+    n_items: usize,
+    x0: i32, y0: i32, w: usize, h: usize,
+    rx0: usize, ry0: usize, rx1: usize, ry1: usize,
+    full: bool,
+    clip_y0: usize, clip_y1: usize,
+}
+unsafe impl Send for Job {}
+unsafe impl Sync for Job {}
+
+struct Shared {
+    slots: Vec<Mutex<Option<Job>>>,
+    cv: Condvar,
+    done: AtomicU32,
+    stop: AtomicBool,
+}
+
 pub struct SwRenderer {
     hwnd: HWND,
     dc: HDC,
@@ -100,6 +125,7 @@ pub struct SwRenderer {
     // 稳定窗口：避免每帧移动/缩放触发 DWM 重建重定向表面
     win_x: i32, win_y: i32, win_w: i32, win_h: i32,
     prev: Option<(i32, i32, i32, i32)>,
+    pool: Option<(Arc<Shared>, Vec<JoinHandle<()>>)>,
 }
 
 impl SwRenderer {
@@ -107,9 +133,23 @@ impl SwRenderer {
         let sdc = GetDC(null_mut());
         let dc = CreateCompatibleDC(sdc);
         ReleaseDC(null_mut(), sdc);
+        let nw = std::thread::available_parallelism()
+            .map(|n| (n.get() / 3).clamp(1, 6)).unwrap_or(2);
+        let sh = Arc::new(Shared {
+            slots: (0..nw).map(|_| Mutex::new(None)).collect(),
+            cv: Condvar::new(),
+            done: AtomicU32::new(0),
+            stop: AtomicBool::new(false),
+        });
+        let mut handles = Vec::with_capacity(nw);
+        for i in 0..nw {
+            let s = sh.clone();
+            handles.push(std::thread::spawn(move || worker_loop(s, i)));
+        }
         let mut r = Self { hwnd, dc, bmp: null_mut(), old_bmp: null_mut(),
             bits: null_mut(), cap_w: 0, cap_h: 0, desk, shown: false,
-            win_x: 0, win_y: 0, win_w: 0, win_h: 0, prev: None };
+            win_x: 0, win_y: 0, win_w: 0, win_h: 0, prev: None,
+            pool: Some((sh, handles)) };
         r.ensure_dib(256, 256);
         r
     }
@@ -126,6 +166,11 @@ impl SwRenderer {
 
     pub unsafe fn shutdown(&mut self) {
         self.hide();
+        if let Some((sh, handles)) = self.pool.take() {
+            sh.stop.store(true, Ordering::Release);
+            sh.cv.notify_all();
+            for h in handles { let _ = h.join(); }
+        }
         if !self.bmp.is_null() {
             SelectObject(self.dc, self.old_bmp);
             DeleteObject(self.bmp);
@@ -214,7 +259,6 @@ impl SwRenderer {
         let w = ww as usize; let h = wh as usize;
         let ix0 = wx; let iy0 = wy;
         let stride = self.cap_w * 4;
-        let buf = std::slice::from_raw_parts_mut(self.bits, self.cap_w * self.cap_h * 4);
 
         // 脏矩形 = 本帧活跃包围盒 ∪ 上帧包围盒，裁剪到窗口内
         let (dx0, dy0, dx1, dy1) = match self.prev {
@@ -226,37 +270,41 @@ impl SwRenderer {
         let ry0 = (dy0.max(wy) - wy).max(0) as usize;
         let rx1 = (dx1.min(wx + ww) - wx).max(0).min(w as i32) as usize;
         let ry1 = (dy1.min(wy + wh) - wy).max(0).min(h as i32) as usize;
-        if !full && rx0 < rx1 && ry0 < ry1 {
-            for y in ry0..ry1 { buf[y * stride + rx0 * 4..y * stride + rx1 * 4].fill(0); }
-        } else {
-            full = true;
-            for y in 0..h { buf[y * stride..y * stride + w * 4].fill(0); }
-        }
+        if !full && !(rx0 < rx1 && ry0 < ry1) { full = true; }
         self.prev = Some((act_x0, act_y0, act_x1, act_y1));
+        drop(map);
 
-        for it in items {
-            if it.alpha <= 0.005 { continue; }
-            let a = it.alpha.min(1.0);
-            let rgb = [it.color & 0xFF, (it.color >> 8) & 0xFF, (it.color >> 16) & 0xFF];
-            match it.kind {
-                0 => draw_ellipse(buf, stride, ix0, iy0, w, h, it.x, it.y, it.r, None, a, rgb),
-                1 => draw_ellipse(buf, stride, ix0, iy0, w, h, it.x, it.y, it.r,
-                                  Some(if it.w > 0.0 { it.w } else { 2.4 }), a, rgb),
-                2 => draw_line(buf, stride, ix0, iy0, w, h, it.x, it.y, it.x2, it.y2,
-                               if it.w > 0.0 { it.w } else { 1.2 }, a, rgb),
-                3 => {
-                    if let Some(sp) = map.get(&it.sprite) {
-                        let size = if it.r > 1.0 { it.r } else { 24.0 };
-                        let dh = size;
-                        let dw = sp.w as f32 * (size / sp.h as f32);
-                        draw_sprite(buf, stride, ix0, iy0, w, h, it.x, it.y,
-                                    dw, dh, it.angle, a, sp, (it.color % 6) as usize);
-                    }
-                }
-                _ => {}
+        // 按行分片并行清屏 + 光栅化：各线程仅写互斥行区间
+        let base = Job {
+            buf: self.bits, buf_len: self.cap_w * self.cap_h * 4, stride,
+            items: items.as_ptr(), n_items: items.len(),
+            x0: ix0, y0: iy0, w, h, rx0, ry0, rx1, ry1, full,
+            clip_y0: 0, clip_y1: h,
+        };
+        let n = if h >= 256 {
+            self.pool.as_ref().map(|(_, hs)| hs.len() + 1).unwrap_or(1)
+        } else { 1 };
+        if n == 1 {
+            draw_rows(&base);
+        } else {
+            let (sh, _) = self.pool.as_ref().unwrap();
+            sh.done.store(0, Ordering::Release);
+            let step = (h + n - 1) / n;
+            for (i, lock) in sh.slots.iter().enumerate() {
+                let a = ((i + 1) * step).min(h);
+                let b = ((i + 2) * step).min(h);
+                let mut j = base;
+                j.clip_y0 = a; j.clip_y1 = b;
+                *lock.lock().unwrap() = Some(j);
+            }
+            sh.cv.notify_all();
+            let mut main_job = base;
+            main_job.clip_y0 = 0; main_job.clip_y1 = step.min(h);
+            draw_rows(&main_job);
+            while (sh.done.load(Ordering::Acquire) as usize) < sh.slots.len() {
+                std::hint::spin_loop();
             }
         }
-        drop(map);
         let pt = POINT { x: wx, y: wy };
         let sz = SIZE { cx: ww, cy: wh };
         let src = POINT { x: 0, y: 0 };
@@ -274,6 +322,69 @@ impl SwRenderer {
         UpdateLayeredWindowIndirect(self.hwnd, &info);
         if !self.shown { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE); self.shown = true; }
         if !MENU_OPEN.load(Ordering::Relaxed) && full { raise_topmost(self.hwnd); }
+    }
+}
+
+fn worker_loop(sh: Arc<Shared>, idx: usize) {
+    loop {
+        let job = {
+            let mut g = sh.slots[idx].lock().unwrap();
+            loop {
+                if sh.stop.load(Ordering::Acquire) { return; }
+                if let Some(j) = g.take() { break j; }
+                g = sh.cv.wait(g).unwrap();
+            }
+        };
+        unsafe { draw_rows(&job); }
+        sh.done.fetch_add(1, Ordering::Release);
+    }
+}
+
+unsafe fn draw_rows(j: &Job) {
+    let map = sprites().read().unwrap();
+    let buf = std::slice::from_raw_parts_mut(j.buf, j.buf_len);
+    let cy0 = j.clip_y0.max(j.ry0).min(j.clip_y1);
+    let cy1 = j.clip_y1.min(j.ry1).max(cy0);
+    if j.full {
+        for y in j.clip_y0..j.clip_y1 {
+            buf[y * j.stride..y * j.stride + j.w * 4].fill(0);
+        }
+    } else if j.rx0 < j.rx1 && cy0 < cy1 {
+        for y in cy0..cy1 {
+            buf[y * j.stride + j.rx0 * 4..y * j.stride + j.rx1 * 4].fill(0);
+        }
+    }
+    let items = std::slice::from_raw_parts(j.items, j.n_items);
+    for it in items {
+        if it.alpha <= 0.005 { continue; }
+        let Some(b) = item_bounds(it, &map) else { continue; };
+        let by0 = ((b.1 - j.y0 as f32).floor().max(0.0) as usize)
+            .max(j.clip_y0).min(j.h);
+        let by1 = ((b.3 - j.y0 as f32).ceil().min(j.h as f32) as usize)
+            .min(j.clip_y1).max(by0);
+        if by0 >= by1 { continue; }
+        let a = it.alpha.min(1.0);
+        let rgb = [it.color & 0xFF, (it.color >> 8) & 0xFF, (it.color >> 16) & 0xFF];
+        match it.kind {
+            0 => draw_ellipse(buf, j.stride, j.x0, j.y0, j.w, j.h,
+                              it.x, it.y, it.r, None, a, rgb, by0, by1),
+            1 => draw_ellipse(buf, j.stride, j.x0, j.y0, j.w, j.h,
+                              it.x, it.y, it.r,
+                              Some(if it.w > 0.0 { it.w } else { 2.4 }), a, rgb, by0, by1),
+            2 => draw_line(buf, j.stride, j.x0, j.y0, j.w, j.h,
+                           it.x, it.y, it.x2, it.y2,
+                           if it.w > 0.0 { it.w } else { 1.2 }, a, rgb, by0, by1),
+            3 => {
+                if let Some(sp) = map.get(&it.sprite) {
+                    let size = if it.r > 1.0 { it.r } else { 24.0 };
+                    let dh = size;
+                    let dw = sp.w as f32 * (size / sp.h as f32);
+                    draw_sprite(buf, j.stride, j.x0, j.y0, j.w, j.h, it.x, it.y,
+                                dw, dh, it.angle, a, sp, (it.color % 6) as usize, by0, by1);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -339,14 +450,15 @@ fn sprite_half(dw: f32, dh: f32, angle: f32) -> (f32, f32) {
 
 #[allow(clippy::too_many_arguments)]
 fn draw_ellipse(buf: &mut [u8], stride: usize, x0: i32, y0: i32, w: usize, h: usize,
-                cx: f32, cy: f32, r: f32, stroke: Option<f32>, alpha: f32, rgb: [u32; 3]) {
+                cx: f32, cy: f32, r: f32, stroke: Option<f32>, alpha: f32, rgb: [u32; 3],
+                ry0: usize, ry1: usize) {
     if r <= 0.0 || alpha <= 0.005 { return; }
     let sw = stroke.unwrap_or(0.0);
     let outer = r + sw * 0.5 + 1.5;
     let px0 = ((cx - outer - x0 as f32).floor().max(0.0)) as usize;
     let px1 = ((cx + outer - x0 as f32).ceil().min(w as f32)) as usize;
-    let py0 = ((cy - outer - y0 as f32).floor().max(0.0)) as usize;
-    let py1 = ((cy + outer - y0 as f32).ceil().min(h as f32)) as usize;
+    let py0 = ((cy - outer - y0 as f32).floor().max(0.0) as usize).max(ry0);
+    let py1 = ((cy + outer - y0 as f32).ceil().min(h as f32) as usize).min(ry1);
     let scale = alpha * 255.0;
     let in2 = if stroke.is_none() { (r - 0.5).max(0.0).powi(2) } else { (r - sw * 0.5 - 0.5).max(0.0).powi(2) };
     let out2 = (r + sw * 0.5 + 0.5).powi(2);
@@ -374,15 +486,16 @@ fn draw_ellipse(buf: &mut [u8], stride: usize, x0: i32, y0: i32, w: usize, h: us
 
 #[allow(clippy::too_many_arguments)]
 fn draw_line(buf: &mut [u8], stride: usize, x0: i32, y0: i32, w: usize, h: usize,
-             x1: f32, y1: f32, x2: f32, y2: f32, sw: f32, alpha: f32, rgb: [u32; 3]) {
+             x1: f32, y1: f32, x2: f32, y2: f32, sw: f32, alpha: f32, rgb: [u32; 3],
+             ry0: usize, ry1: usize) {
     if alpha <= 0.005 { return; }
     let vx = x2 - x1; let vy = y2 - y1;
     let len2 = vx * vx + vy * vy;
     let pad = sw * 0.5 + 1.5;
     let px0 = ((x1.min(x2) - pad - x0 as f32).floor().max(0.0)) as usize;
     let px1 = ((x1.max(x2) + pad - x0 as f32).ceil().min(w as f32)) as usize;
-    let py0 = ((y1.min(y2) - pad - y0 as f32).floor().max(0.0)) as usize;
-    let py1 = ((y1.max(y2) + pad - y0 as f32).ceil().min(h as f32)) as usize;
+    let py0 = ((y1.min(y2) - pad - y0 as f32).floor().max(0.0) as usize).max(ry0);
+    let py1 = ((y1.max(y2) + pad - y0 as f32).ceil().min(h as f32) as usize).min(ry1);
     let scale = alpha * 255.0;
     let len = len2.sqrt();
     let pad = sw * 0.5 + 0.5;
@@ -433,15 +546,15 @@ fn draw_line(buf: &mut [u8], stride: usize, x0: i32, y0: i32, w: usize, h: usize
 #[allow(clippy::too_many_arguments)]
 fn draw_sprite(buf: &mut [u8], stride: usize, x0: i32, y0: i32, w: usize, h: usize,
                cx: f32, cy: f32, dw: f32, dh: f32, angle: f32, alpha: f32,
-               sp: &Sprite, perm: usize) {
+               sp: &Sprite, perm: usize, ry0: usize, ry1: usize) {
     if alpha <= 0.005 || dw <= 0.0 || dh <= 0.0 { return; }
     let rad = angle * std::f32::consts::PI / 180.0;
     let (cos, sin) = (rad.cos(), rad.sin());
     let (hx, hy) = sprite_half(dw, dh, angle);
     let px0 = ((cx - hx - x0 as f32).floor().max(0.0)) as usize;
     let px1 = ((cx + hx - x0 as f32).ceil().min(w as f32)) as usize;
-    let py0 = ((cy - hy - y0 as f32).floor().max(0.0)) as usize;
-    let py1 = ((cy + hy - y0 as f32).ceil().min(h as f32)) as usize;
+    let py0 = ((cy - hy - y0 as f32).floor().max(0.0) as usize).max(ry0);
+    let py1 = ((cy + hy - y0 as f32).ceil().min(h as f32) as usize).min(ry1);
     // 选最接近目标高度的 mip（允许 ≤1.39× 放大，杜绝高倍过采样）
     let mut mw = sp.w; let mut mh = sp.h;
     let mut src = sp.bgra.as_slice();

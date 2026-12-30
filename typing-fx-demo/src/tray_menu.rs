@@ -25,8 +25,10 @@ const G_FEEL: u32 = 3;     // 声效
 const G_THEME: u32 = 4;    // 主题
 const G_SIZE: u32 = 5;     // emoji 大小
 const G_CAP: u32 = 6;      // 粒子上限
-const G_CHECKS: u32 = 7;   // 布尔开关（0..5）
+const G_CHECKS: u32 = 7;   // 布尔开关（0..7）
 const G_ACTIONS: u32 = 8;  // 试听/重置/演示/退出
+const G_FPS: u32 = 9;      // 帧率（60/160/320）
+const G_FADE: u32 = 10;    // 消失时间（2/4/6/12秒/不消失）
 
 #[inline]
 fn cmd(group: u32, offset: u32) -> u32 { IDM_BASE + group * IDM_STEP + offset }
@@ -35,7 +37,7 @@ fn cmd(group: u32, offset: u32) -> u32 { IDM_BASE + group * IDM_STEP + offset }
 fn group_of(id: u32) -> Option<(u32, u32)> {
     let d = id.checked_sub(IDM_BASE)?;
     let (g, o) = (d / IDM_STEP, d % IDM_STEP);
-    if g <= G_ACTIONS { Some((g, o)) } else { None }
+    if g <= G_FADE { Some((g, o)) } else { None }
 }
 
 /// 字体命令 -> 选项索引（0 = emoji 默认，1..=MAX_FONT_MENU = 系统字体序号）
@@ -283,9 +285,15 @@ unsafe fn build_menu(menu: HMENU) {
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
     // 整体
+    append_submenu(menu, "帧率", &["60", "160", "320"],
+        FPS_LEVEL.load(Ordering::Relaxed), cmd(G_FPS, 0));
+    append_submenu(menu, "消失时间", &["2秒", "4秒", "6秒", "12秒", "不消失"],
+        FADE_LEVEL.load(Ordering::Relaxed), cmd(G_FADE, 0));
     append_submenu(menu, "主题", &["自动", "深色", "浅色"],
         THEME.load(Ordering::Relaxed), cmd(G_THEME, 0));
     append_item(menu, "乱跳配色", check_flags(CHAOS_COLOR.load(Ordering::Relaxed)), cmd(G_CHECKS, 5));
+    append_item(menu, "忽略组合键", check_flags(IGNORE_COMBO.load(Ordering::Relaxed)), cmd(G_CHECKS, 6));
+    append_item(menu, "忽略功能键", check_flags(IGNORE_FKEYS.load(Ordering::Relaxed)), cmd(G_CHECKS, 7));
     append_item(menu, "演示特效", 0, cmd(G_ACTIONS, 2));
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
@@ -502,7 +510,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             save_settings();
             demo_effect();
         }
-        // 布尔开关项：offset 是组内菜单索引（0..5），新值一律取反当前勾选态
+        // 布尔开关项：offset 是组内菜单索引（0..7），新值一律取反当前勾选态
         (G_CHECKS, 0) => {
             let on = !WPM_ON.load(Ordering::Relaxed);
             WPM_ON.store(on, Ordering::Relaxed);
@@ -540,6 +548,24 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             CHAOS_COLOR.store(on, Ordering::Relaxed);
             save_settings();
             demo_effect();
+        }
+        (G_FPS, 0..=2) => {
+            FPS_LEVEL.store(offset, Ordering::Relaxed);
+            save_settings();
+        }
+        (G_FADE, 0..=4) => {
+            FADE_LEVEL.store(offset, Ordering::Relaxed);
+            save_settings();
+        }
+        (G_CHECKS, 6) => {
+            let on = !IGNORE_COMBO.load(Ordering::Relaxed);
+            IGNORE_COMBO.store(on, Ordering::Relaxed);
+            save_settings();
+        }
+        (G_CHECKS, 7) => {
+            let on = !IGNORE_FKEYS.load(Ordering::Relaxed);
+            IGNORE_FKEYS.store(on, Ordering::Relaxed);
+            save_settings();
         }
         (G_ACTIONS, 0) => { PostMessageW(owner, WM_APP_TEST_SOUND, 0, 0); }
         (G_ACTIONS, 1) => {

@@ -264,6 +264,7 @@ extern "system" {
     fn SendMessageW(hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
     fn GetSystemMetrics(nIndex: i32) -> i32;
     fn GetCursorPos(lpPoint: *mut POINT) -> i32;
+    fn GetAsyncKeyState(vKey: i32) -> i16;
     fn GetForegroundWindow() -> HWND;
     fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut u32) -> u32;
     fn GetGUIThreadInfo(idThread: u32, lpgui: *mut GUITHREADINFO) -> i32;
@@ -822,7 +823,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     if ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
         && code == HC_ACTION && wparam == WM_KEYDOWN as usize {
         let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
-        if (kb.flags & LLKHF_UP) == 0 && is_typing_key(kb.vkCode) {
+        if (kb.flags & LLKHF_UP) == 0 && is_typing_key(kb.vkCode)
+            && !(IGNORE_COMBO.load(Ordering::Relaxed) && combo_modifier_down()) {
             let h = HW.load(std::sync::atomic::Ordering::Relaxed) as HWND;
             if !h.is_null() { PostMessageW(h, WM_APP_KEY, kb.vkCode as WPARAM, 0); }
         }
@@ -893,11 +895,22 @@ unsafe fn mouse_watch_thread(hinst: HINSTANCE) {
     MOUSE_WATCH_HW.store(0, Ordering::Relaxed);
 }
 
-/// 除纯修饰键/锁键/Esc/F 键外，所有按键都可能产生输入（含小键盘、IME 组合键、方向键、符号）
+/// F1~F24 由「忽略功能键」开关控制；其余除纯修饰键/锁键/Esc 外均视为可产生输入
 fn is_typing_key(vk: u32) -> bool {
+    if (0x70..=0x7F).contains(&vk) {
+        return !IGNORE_FKEYS.load(Ordering::Relaxed);
+    }
     !matches!(vk,
         0x00 | 0x1B | 0x10..=0x12 | 0x14..=0x15 | 0x5B..=0x5D |
-        0x70..=0x7F | 0x90..=0x91 | 0xA0..=0xA5)
+        0x90..=0x91 | 0xA0..=0xA5)
+}
+/// Ctrl / Alt / Win 任一按住即视为组合键（Shift 不在此列，保留大写输入）
+#[inline]
+fn combo_modifier_down() -> bool {
+    unsafe {
+        [0x11i32, 0x12, 0x5B, 0x5C, 0xA2, 0xA3, 0xA4, 0xA5]
+            .iter().any(|&vk| (GetAsyncKeyState(vk) as u16 & 0x8000) != 0)
+    }
 }
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
@@ -914,6 +927,15 @@ fn sound_on() -> bool { FEEL.load(Ordering::Relaxed) != 3 }
 static THEME: AtomicU32 = AtomicU32::new(0);      // 0=自动，1=深色，2=浅色（黑白适配）
 static SIZE_LEVEL: AtomicU32 = AtomicU32::new(0); // 0=自动，1..5=小/中/大/超大/极大
 static CAP_LEVEL: AtomicU32 = AtomicU32::new(3);  // 1..5=少/中/多/超多/非常多
+static FPS_LEVEL: AtomicU32 = AtomicU32::new(0);  // 0=60 1=160 2=320
+static FADE_LEVEL: AtomicU32 = AtomicU32::new(2); // 0=2秒 1=4秒 2=6秒 3=12秒 4=不消失
+static IGNORE_COMBO: AtomicBool = AtomicBool::new(true);  // 忽略 Ctrl/Alt/Win 组合键
+static IGNORE_FKEYS: AtomicBool = AtomicBool::new(true);  // 忽略 F1~F12
+const FADE_SECS: [f32; 5] = [2.0, 4.0, 6.0, 12.0, 0.0]; // 0=不消失
+static PROF_PILE: AtomicU32 = AtomicU32::new(0);
+static PROF_SLEEP: AtomicU32 = AtomicU32::new(0);
+static PROF_MOVE: AtomicU32 = AtomicU32::new(0);  // 帧间位移合计 ×100
+const FRAME_MS: [u64; 3] = [16, 6, 3];
 static DESK_X: AtomicI32 = AtomicI32::new(0);
 static DESK_Y: AtomicI32 = AtomicI32::new(0);
 static DESK_W: AtomicI32 = AtomicI32::new(1920);
@@ -994,12 +1016,14 @@ fn emoji_em_size() -> f32 {
     EM[effective_size_level() as usize]
 }
 fn cap_total() -> usize { CAP_VALUES[CAP_LEVEL.load(Ordering::Relaxed) as usize] }
+fn fade_secs() -> f32 { FADE_SECS[FADE_LEVEL.load(Ordering::Relaxed) as usize] }
 
 fn settings_path() -> Option<std::path::PathBuf> {
     let dir = std::env::var_os("APPDATA")?;
     Some(std::path::PathBuf::from(dir).join("TypingFx").join("settings.txt"))
 }
-struct Settings { pile: bool, size: u32, cap: u32, font: u32,
+struct Settings { pile: bool, size: u32, cap: u32, font: u32, fps: u32, fade: u32,
+    ignore_combo: bool, ignore_fkeys: bool,
     theme: u32, milestone: bool, pipa: bool, wpm: bool, mouse_fx: u32, feel: u32,
     mode: u32, chaos: bool, badge_lock: bool, badge_size: i32,
     badge_pos: Option<(i32, i32)> }
@@ -1023,6 +1047,10 @@ fn load_settings() -> Settings {
         mouse_fx: get("mfx=").filter(|&v| v <= 2).unwrap_or_else(|| if on("mouse") { 2 } else { 0 }),
         size: get("size=").filter(|&v| (1..=5).contains(&v)).unwrap_or(0),
         cap: get("cap=").filter(|&v| (1..=5).contains(&v)).unwrap_or(3),
+        fps: get("fps=").filter(|&v| v <= 2).unwrap_or(0),
+        fade: get("fade=").filter(|&v| v <= 4).unwrap_or(2),
+        ignore_combo: on("nocombo"),
+        ignore_fkeys: on("nofkeys"),
         font: get("font=").unwrap_or(0),
         feel: match get("feel=") {
             Some(v) if v <= 3 => v,
@@ -1046,9 +1074,11 @@ fn save_settings() {
             format!("bx={}\nby={}\n", bx, by)
         } else { String::new() };
         let _ = std::fs::write(p, format!(
-            "pile={}\nsize={}\ncap={}\nfont={}\ntheme={}\nmilestone={}\npipa={}\nwpm={}\nmouse={}\nmfx={}\nfeel={}\nmode={}\nchaos={}\nlock={}\nbsize={}\n{}",
+            "pile={}\nsize={}\ncap={}\nfps={}\nfade={}\nnocombo={}\nnofkeys={}\nfont={}\ntheme={}\nmilestone={}\npipa={}\nwpm={}\nmouse={}\nmfx={}\nfeel={}\nmode={}\nchaos={}\nlock={}\nbsize={}\n{}",
             b(PILE.load(Ordering::Relaxed)),
             SIZE_LEVEL.load(Ordering::Relaxed), CAP_LEVEL.load(Ordering::Relaxed),
+            FPS_LEVEL.load(Ordering::Relaxed), FADE_LEVEL.load(Ordering::Relaxed),
+            b(IGNORE_COMBO.load(Ordering::Relaxed)), b(IGNORE_FKEYS.load(Ordering::Relaxed)),
             FONT_LEVEL.load(Ordering::Relaxed),
             THEME.load(Ordering::Relaxed),
             b(MILESTONE.load(Ordering::Relaxed)),
@@ -1703,6 +1733,9 @@ unsafe fn show_milestone(nid: &mut NOTIFYICONDATAW, ms_icons: &[Option<TrayIcon>
 struct PileMeta {
     hold: f32,     // 接触后停留帧数，之后开始淡出
     touched: bool, // 是否接触过底部或其他 emoji
+    asleep: bool,  // 静息锁定：不再受重力与抖动影响，被撞击时唤醒
+    still: f32,    // 低速持续帧数，达到阈值进入静息
+    contact: bool, // 本帧是否接触其它粒子/边界（飞行中不衰减速度）
 }
 struct Particle {
     bx: f32, by: f32,          // 发射时锚定的虚拟屏幕坐标
@@ -1837,6 +1870,7 @@ struct FxState {
     moles: Vec<Mole>,
     taunts: Vec<Taunt>,
     origin: (f32, f32),  // 平滑跟随当前 caret（虚拟屏幕坐标）
+    last_caret: Option<(f32, f32, Instant)>, // 最近一次输入锚点：净空输入区
     win: (i32, i32),     // 当前小画布窗口左上角（虚拟屏幕坐标）
     desk: Desktop,
     rng: u64,
@@ -1854,7 +1888,8 @@ impl FxState {
             wpm_times: VecDeque::new(), cps: 0.0, wpm_last: None,
             particles: Vec::new(), waves: Vec::new(), sparks: Vec::new(),
             moles: Vec::new(), taunts: Vec::new(),
-            origin: (-100000.0, -100000.0), win: (desk.x, desk.y), desk,
+            origin: (-100000.0, -100000.0), last_caret: None,
+            win: (desk.x, desk.y), desk,
             rng: 0x9E37_79B9_7F4A_7C15,
             clean: true,
             preview: None, spotlight: None,
@@ -1998,11 +2033,14 @@ impl FxState {
         let n_spark = (4 + self.combo / 8).min(10) as usize;
         if !cache.emoji_mode { cache.enqueue(n_emoji); }
         let picks = cache.picks(n_emoji);
+        let sec = fade_secs();
+        let ss = size_scale();
+        self.last_caret = Some((ox, oy, Instant::now()));
         for k in 0..(n_emoji + n_spark) {
             let is_emoji = k < n_emoji;
             let a = self.f01() * std::f32::consts::TAU;
             let ei = picks.get(k).copied().unwrap_or(usize::MAX);
-            let size = if is_emoji { (30.0 + self.f01() * 12.0) * size_scale() }
+            let size = if is_emoji { (30.0 + self.f01() * 12.0) * ss }
                        else { 2.4 + self.f01() * 2.6 };
             let angle = (self.f01() - 0.5) * 0.5;
             let spin = (self.f01() - 0.5) * 0.035;
@@ -2010,18 +2048,19 @@ impl FxState {
             let trail = cols[cidx];
             let vx; let vy; let decay;
             let pile = if is_emoji && pile_on {
-                // 先向四周四散，再只受重力下落；落点由实际落下的 x 决定，不预设目标
+                // 沿用 5.11 发射力度：向下/两侧弹开露出输入区，飞行中不衰减
                 let d = 14.0 + self.f01() * 26.0;
                 vx = a.cos() * d;
                 vy = a.sin() * d - 18.0;
-                decay = 0.0010 + self.f01() * 0.0008;
-                Some(PileMeta { hold: 25.0 + self.f01() * 25.0, touched: false })
+                decay = if sec > 0.0 { (0.9 + self.f01() * 0.2) / (60.0 * sec) } else { 0.0 };
+                Some(PileMeta { hold: 0.0, touched: false,
+                                asleep: false, still: 0.0, contact: false })
             } else if is_emoji {
                 // 非堆叠：向四周匀速散去，不受重力，出屏即消失
                 let d = 13.0 + self.f01() * 12.0;
                 vx = a.cos() * d;
                 vy = a.sin() * d;
-                decay = 0.0018 + self.f01() * 0.0012;
+                decay = if sec > 0.0 { (0.9 + self.f01() * 0.2) / (60.0 * sec) } else { 0.0 };
                 None
             } else {
                 let d = 10.0 + self.f01() * 34.0;
@@ -2076,7 +2115,9 @@ impl FxState {
             let sz = size * (0.85 + self.f01() * 0.3);
             let angle = (self.f01() - 0.5) * 0.5;
             let spin = (self.f01() - 0.5) * 0.035;
-            let pile_meta = if pile { Some(PileMeta { hold: 55.0, touched: false }) } else { None };
+            let pile_meta = if pile { Some(PileMeta { hold: 55.0, touched: false,
+                                                     asleep: false, still: 0.0,
+                                                     contact: false }) } else { None };
             self.particles.push(Particle {
                 bx: x, by: y, x: 0.0, y: 0.0, px: 0.0, py: 0.0,
                 vx: a.cos() * d, vy: a.sin() * d - if pile { 18.0 } else { 0.0 },
@@ -2476,7 +2517,9 @@ unsafe fn sync_badge(state: &FxState, badge: &mut BadgeWindow) {
 fn render_frame(state: &mut FxState, badge: &mut BadgeWindow,
                 sprites: &mut TextSprites) -> Vec<FxItem> {
     let now = Instant::now();
-    let dt = (now.duration_since(state.last_frame).as_micros() as f32 / 16000.0).clamp(0.3, 3.0);
+    let elapsed_us = now.duration_since(state.last_frame).as_micros();
+    let dt = (elapsed_us as f32 / 16000.0).clamp(0.3, 3.0);
+    let dt_s = (elapsed_us as f32 / 1_000_000.0).clamp(0.001, 0.05); // 真实秒：淡出跨帧率档一致
     state.last_frame = now;
     if now.duration_since(state.last).as_millis() > COMBO_WINDOW_MS as u128 {
         state.combo = 0; state.tier = 0;
@@ -2526,36 +2569,35 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow,
         v.r += v.vr * dt; v.vr *= 0.97_f32.powf(dt); v.life -= 0.035 * dt;
         if v.life <= 0.0 { state.waves.remove(wi); } else { wi += 1; }
     }
-    // 堆叠 emoji：Windows 泡泡屏保式圆形碰撞 + 重力 + 落地摩擦
+    // 堆叠 emoji：非弹性接触 + 多轮位置约束 + 静息休眠（泡泡屏保式稳定堆积）
     let desk = state.desk;
     let floor_y = (desk.y + desk.h) as f32;
     let minx = desk.x as f32;
     let maxx = (desk.x + desk.w) as f32;
+    let ss = size_scale();
+    let kr = 0.56; // 碰撞半径系数：覆盖旋转后视觉尺寸，避免 emoji 叠压
+    // 停手 1~3 秒短暂唤醒静息粒子，让净空形成的空洞自然回填后再锁定
+    let refill = state.last_caret.map_or(false, |(_, _, ct)| {
+        let e = ct.elapsed();
+        e >= Duration::from_millis(1000) && e < Duration::from_millis(3000)
+    });
     let mut i = 0;
     while i < state.particles.len() {
         let p = &mut state.particles[i];
         p.px = p.x; p.py = p.y;
         if let Some(meta) = &mut p.pile {
-            let r = p.size * 0.46;
-            p.vy += 0.32 * dt;
-            p.vx *= 0.985_f32.powf(dt);
-            p.vy *= 0.997_f32.powf(dt);
-            p.x += p.vx * dt; p.y += p.vy * dt;
-            p.angle += p.spin * dt;
-            let wx = p.bx + p.x; let wy = p.by + p.y;
-            if wx < minx + r { p.x = minx + r - p.bx; p.vx = p.vx.abs() * 0.5; meta.touched = true; }
-            else if wx > maxx - r { p.x = maxx - r - p.bx; p.vx = -p.vx.abs() * 0.5; meta.touched = true; }
-            if wy > floor_y - r {
-                p.y = floor_y - r - p.by;
-                p.vy = -p.vy.abs() * 0.20;
-                p.vx *= 0.94_f32.powf(dt);
-                p.spin *= 0.90_f32.powf(dt);
-                meta.touched = true;
+            meta.contact = false;
+            if refill { meta.asleep = false; }
+            if !meta.asleep {
+                p.vy += 0.32 * dt;
+                p.vx *= 0.985_f32.powf(dt);
+                p.vy *= 0.996_f32.powf(dt);
+                p.x += p.vx * dt; p.y += p.vy * dt;
+                p.angle += p.spin * dt;
+                p.spin *= 0.99_f32.powf(dt);
             }
-            if meta.touched {
-                if meta.hold > 0.0 { meta.hold -= dt; }
-                else { p.life -= p.decay * dt; }
-            }
+            if meta.hold > 0.0 { meta.hold -= dt_s * 60.0; }
+            else { p.life -= p.decay * dt_s * 60.0; }
         } else {
             // 非堆叠：向四周散开；四射光丝受重力坠落，不参与底部堆叠，出屏或淡出即移除
             p.x += p.vx * dt; p.y += p.vy * dt;
@@ -2567,7 +2609,7 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow,
                 p.vx *= 0.996_f32.powf(dt); p.vy *= 0.996_f32.powf(dt);
             }
             p.angle += p.spin * dt;
-            p.life -= p.decay * dt;
+            p.life -= p.decay * dt_s * 60.0;
         }
         if p.life <= 0.0 { state.drop_particle(i); continue; }
         if p.pile.is_none() {
@@ -2581,54 +2623,144 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow,
         i += 1;
     }
 
-    // 泡泡式两两碰撞：按 x 排序做扫描线，只测邻近粒子；位置分离 + 弹性冲量
-    let mut order: Vec<usize> = state.particles.iter().enumerate()
-        .filter_map(|(i, p)| p.pile.as_ref().map(|_| i))
-        .collect();
-    order.sort_by(|&a, &b| {
-        let pa = &state.particles[a]; let pb = &state.particles[b];
-        (pa.bx + pa.x).partial_cmp(&(pb.bx + pb.x)).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let m = order.len();
-    for ai in 0..m {
-        let ia = order[ai];
-        let ax = state.particles[ia].bx + state.particles[ia].x;
-        let asz = state.particles[ia].size;
-        for bi in (ai + 1)..m {
-            let ib = order[bi];
-            let bx = state.particles[ib].bx + state.particles[ib].x;
-            if bx - ax > (asz + state.particles[ib].size) * 0.46 { break; }
-            let (pa, pb) = if ia < ib {
-                let (h, t) = state.particles.split_at_mut(ib);
-                (&mut h[ia], &mut t[0])
-            } else {
-                let (h, t) = state.particles.split_at_mut(ia);
-                (&mut t[0], &mut h[ib])
-            };
-            let dx = (pb.bx + pb.x) - (pa.bx + pa.x);
-            let dy = (pb.by + pb.y) - (pa.by + pa.y);
-            let min_d = (pa.size + pb.size) * 0.46;
-            let d2 = dx * dx + dy * dy;
-            if d2 >= min_d * min_d || d2 < 0.0001 { continue; }
-            let d = d2.sqrt();
-            let nx = dx / d; let ny = dy / d;
-            let ov = min_d - d;
-            pa.x -= nx * ov * 0.5; pa.y -= ny * ov * 0.5;
-            pb.x += nx * ov * 0.5; pb.y += ny * ov * 0.5;
-            let vn = (pb.vx - pa.vx) * nx + (pb.vy - pa.vy) * ny;
-            if vn < 0.0 {
-                let imp = -1.22 * vn * 0.5;
-                pa.vx -= imp * nx; pa.vy -= imp * ny;
-                pb.vx += imp * nx; pb.vy += imp * ny;
+    // PBD 位置约束：空间网格 + 自底向上 6 轮松弛，速度由位置推导（无冲量反弹）
+    let cell = (64.0 * ss).max(64.0);
+    let cols = ((desk.w as f32) / cell).ceil() as usize + 1;
+    let rows = ((desk.h as f32) / cell).ceil() as usize + 1;
+    let mut grid = vec![Vec::<usize>::new(); cols * rows];
+    for _ in 0..6 {
+        for c in &mut grid { c.clear(); }
+        for (i, p) in state.particles.iter().enumerate() {
+            if p.pile.is_none() { continue; }
+            let gx = (((p.bx + p.x) - minx) / cell).floor() as i32;
+            let gy = (((p.by + p.y) - desk.y as f32) / cell).floor() as i32;
+            let gx = gx.clamp(0, cols as i32 - 1) as usize;
+            let gy = gy.clamp(0, rows as i32 - 1) as usize;
+            grid[gy * cols + gx].push(i);
+        }
+        for gy in (0..rows).rev() {
+            for gx in 0..cols {
+                let ci = gy * cols + gx;
+                let len = grid[ci].len();
+                for ai in 0..len {
+                    let ia = grid[ci][ai];
+                    let mut sa = state.particles[ia].pile.as_ref().unwrap().asleep;
+                    for dy in -1..=1 {
+                        let ny = gy as i32 + dy;
+                        if ny < 0 || ny >= rows as i32 { continue; }
+                        for dx in -1..=1 {
+                            let nx = gx as i32 + dx;
+                            if nx < 0 || nx >= cols as i32 { continue; }
+                            let cj = ny as usize * cols + nx as usize;
+                            if grid[cj].is_empty() { continue; }
+                            for &ib in &grid[cj] {
+                                if ib <= ia { continue; }
+                                let mut sb = state.particles[ib].pile.as_ref().unwrap().asleep;
+                                if sa && sb { continue; } // 双方静息：约束已收敛
+                                let (pa, pb) = if ia < ib {
+                                    let (h, t) = state.particles.split_at_mut(ib);
+                                    (&mut h[ia], &mut t[0])
+                                } else {
+                                    let (h, t) = state.particles.split_at_mut(ia);
+                                    (&mut t[0], &mut h[ib])
+                                };
+                                let dx = (pb.bx + pb.x) - (pa.bx + pa.x);
+                                let dy = (pb.by + pb.y) - (pa.by + pa.y);
+                                let min_d = (pa.size + pb.size) * kr;
+                                let d2 = dx * dx + dy * dy;
+                                if d2 >= min_d * min_d { continue; }
+                                let (nx, ny, d) = if d2 < 0.0001 {
+                                    (0.0, -1.0, 0.0)
+                                } else {
+                                    let d = d2.sqrt(); (dx / d, dy / d, d)
+                                };
+                                // 明显撞击才唤醒静息粒子
+                                if sa && pb.vy > 2.5 { pa.pile.as_mut().unwrap().asleep = false; sa = false; }
+                                if sb && pa.vy > 2.5 { pb.pile.as_mut().unwrap().asleep = false; sb = false; }
+                                let (wa, wb) = if sa { (0.0, 1.0) } else if sb { (1.0, 0.0) }
+                                               else { (0.5, 0.5) };
+                                let push = (min_d - d) * 0.85;
+                                pa.x -= nx * push * wa; pa.y -= ny * push * wa;
+                                pb.x += nx * push * wb; pb.y += ny * push * wb;
+                                pa.pile.as_mut().unwrap().touched = true;
+                                pb.pile.as_mut().unwrap().touched = true;
+                                pa.pile.as_mut().unwrap().contact = true;
+                                pb.pile.as_mut().unwrap().contact = true;
+                                pa.spin *= 0.88; pb.spin *= 0.88;
+                            }
+                        }
+                    }
+                }
             }
-            pa.pile.as_mut().unwrap().touched = true;
-            pb.pile.as_mut().unwrap().touched = true;
-            let fa = floor_y - pa.size * 0.46 - pa.by;
-            if pa.y > fa { pa.y = fa; if pa.vy > 0.0 { pa.vy = 0.0; } }
-            let fb = floor_y - pb.size * 0.46 - pb.by;
-            if pb.y > fb { pb.y = fb; if pb.vy > 0.0 { pb.vy = 0.0; } }
+        }
+        for p in &mut state.particles {
+            if let Some(meta) = &mut p.pile {
+                if meta.asleep { continue; }
+                let r = p.size * kr;
+                let wx = p.bx + p.x; let wy = p.by + p.y;
+                if wx < minx + r { p.x = minx + r - p.bx; meta.touched = true; meta.contact = true; }
+                else if wx > maxx - r { p.x = maxx - r - p.bx; meta.touched = true; meta.contact = true; }
+                if wy > floor_y - r {
+                    p.y = floor_y - r - p.by; meta.touched = true; meta.contact = true;
+                }
+            }
         }
     }
+    // 输入区净空：打字点周围不留 emoji（含休眠堆积），露出输入内容
+    if let Some((cx, cy, ct)) = state.last_caret {
+        if ct.elapsed() < Duration::from_millis(1000) {
+            let clear_r = 130.0 * ss;
+            let r2 = clear_r * clear_r;
+            for p in &mut state.particles {
+                if p.pile.is_none() { continue; }
+                let dx = (p.bx + p.x) - cx;
+                let dy = (p.by + p.y) - cy;
+                let d2 = dx * dx + dy * dy;
+                if d2 >= r2 { continue; }
+                let d = d2.sqrt().max(1.0);
+                let push = ((clear_r - d) * 0.35).min(28.0 * ss);
+                p.x += dx / d * push;
+                p.y += dy / d * push;
+                let m = p.pile.as_mut().unwrap();
+                if m.asleep { m.asleep = false; m.contact = true; }
+                m.still = 0.0;
+            }
+        }
+    }
+    // 速度由本帧实际位置差推导（含约束修正），强阻尼 + 静息锁定
+    let thr = 0.35 * dt;
+    let max_v = 6.0 * dt.max(0.5);
+    for p in &mut state.particles {
+        if let Some(meta) = &mut p.pile {
+            if meta.asleep { continue; }
+            // 飞行中保留弹射初速；接触后才强阻尼并限速，避免高堆底部翻滚
+            let damp = if meta.contact { 0.85 } else { 1.0 };
+            p.vx = (p.x - p.px) / dt * damp;
+            p.vy = (p.y - p.py) / dt * damp;
+            if meta.contact {
+                let sp = (p.vx * p.vx + p.vy * p.vy).sqrt();
+                if sp > max_v { let k = max_v / sp; p.vx *= k; p.vy *= k; }
+            }
+            if p.vx.abs() < thr && p.vy.abs() < thr {
+                p.vx = 0.0; p.vy = 0.0; p.spin = 0.0;
+                meta.still += dt;
+                if meta.still >= 3.0 { meta.asleep = true; }
+            } else { meta.still = 0.0; }
+        }
+    }
+
+    // 诊断：堆积粒子数与平均每帧位移（像素）
+    let mut np = 0u32; let mut ns = 0u32; let mut mv = 0.0f32;
+    for p in &state.particles {
+        if let Some(m) = &p.pile {
+            np += 1;
+            if m.asleep { ns += 1; }
+            mv += (p.x - p.px).abs() + (p.y - p.py).abs();
+        }
+    }
+    PROF_PILE.store(np, Ordering::Relaxed);
+    PROF_SLEEP.store(ns, Ordering::Relaxed);
+    PROF_MOVE.store((mv * 100.0) as u32, Ordering::Relaxed);
 
     // 连击时轻微抖动
     let amp: i32 = match state.tier {
@@ -3032,9 +3164,12 @@ fn main() {
             BADGE_Y.store(by, Ordering::Relaxed);
         }
         MODE.store(st.mode, Ordering::Relaxed);
+        FPS_LEVEL.store(st.fps, Ordering::Relaxed);
+        FADE_LEVEL.store(st.fade, Ordering::Relaxed);
+        IGNORE_COMBO.store(st.ignore_combo, Ordering::Relaxed);
+        IGNORE_FKEYS.store(st.ignore_fkeys, Ordering::Relaxed);
 
         let mut render = SwRenderer::new(hwnd, desk);
-        let frame_ms = 25; // 软件渲染 40fps：物理按 dt 归一化，动画速度不变
         timeBeginPeriod(1); // 1ms 定时器精度，消除 sleep 周期抖动
         if st.font != 0 { cache.set_font_level(st.font); }
 
@@ -3066,6 +3201,13 @@ fn main() {
         toast::show("🔥");
         let mut msg: MSG = zeroed();
         let mut state_was_dirty = true;
+        let prof = std::env::var_os("TYPINGFX_PROF").is_some();
+        let prof_path = std::env::temp_dir().join("typingfx-prof.txt");
+        let mut prof_t0 = Instant::now();
+        let mut prof_frames = 0u32;
+        let mut prof_work = Duration::ZERO;
+        let mut prof_items = 0usize;
+        if prof { let _ = std::fs::write(&prof_path, ""); }
         loop {
             let frame_start = Instant::now();
             // 静止且无待栅格化字符、无托盘闪示时阻塞在 GetMessageW，CPU 占用≈0
@@ -3091,18 +3233,42 @@ fn main() {
             }
             cache.tick(2);
             if !state.clean || state_was_dirty {
+                let tw = Instant::now();
                 let items = render_frame(&mut state, &mut badge, &mut sprites);
+                prof_items = prof_items.max(items.len());
                 render.frame(&items);
+                prof_work += tw.elapsed();
                 state_was_dirty = !state.clean;
             }
             if state.clean {
                 if cache.has_pending() { std::thread::sleep(Duration::from_millis(16)); }
                 else if tray_flash.is_some() { std::thread::sleep(Duration::from_millis(30)); }
-                continue;
+            } else {
+                let spent = frame_start.elapsed();
+                let target = Duration::from_millis(
+                    FRAME_MS[FPS_LEVEL.load(Ordering::Relaxed) as usize]);
+                if spent < target { std::thread::sleep(target - spent); }
             }
-            let spent = frame_start.elapsed();
-            let target = Duration::from_millis(frame_ms);
-            if spent < target { std::thread::sleep(target - spent); }
+            if prof {
+                prof_frames += 1;
+                if prof_t0.elapsed() >= Duration::from_secs(1) {
+                    use std::io::Write;
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true).append(true).open(&prof_path) {
+                        let np = PROF_PILE.load(Ordering::Relaxed) as f32;
+                        let (cx, cy) = state.last_caret.map_or((-1.0, -1.0), |(x, y, _)| (x, y));
+                        let _ = writeln!(f, "fps={} work_ms={:.1} max_items={} tier={} pile={} sleep={} move={:.3} cx={:.0} cy={:.0}",
+                            prof_frames,
+                            prof_work.as_secs_f32() * 1000.0 / prof_frames.max(1) as f32,
+                            prof_items, FPS_LEVEL.load(Ordering::Relaxed),
+                            np as u32, PROF_SLEEP.load(Ordering::Relaxed),
+                            PROF_MOVE.load(Ordering::Relaxed) as f32 / 100.0 / np.max(1.0),
+                            cx, cy);
+                    }
+                    prof_frames = 0; prof_work = Duration::ZERO; prof_items = 0;
+                    prof_t0 = Instant::now();
+                }
+            }
         }
         FRAME_CTX.store(null_mut(), Ordering::Relaxed);
         HW.store(0, Ordering::Relaxed);
