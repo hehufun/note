@@ -4,6 +4,7 @@
 use std::ffi::c_void;
 use std::mem::zeroed;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type HRESULT = i32;
 type HSTRING = *mut c_void;
@@ -44,6 +45,39 @@ const PKEY_AUMI: PROPERTYKEY = PROPERTYKEY {
 
 const AUMI: &str = "hehu.typingfx";
 const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
+
+static ACTIVATION_CB: AtomicUsize = AtomicUsize::new(0);
+
+#[repr(C)]
+struct HandlerVtbl {
+    qi: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+    addref: unsafe extern "system" fn(*mut c_void) -> u32,
+    release: unsafe extern "system" fn(*mut c_void) -> u32,
+    invoke: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT,
+}
+#[repr(C)]
+struct ActivatedHandler { vtbl: &'static HandlerVtbl }
+
+unsafe extern "system" fn handler_qi(_this: *mut c_void, _riid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+    // 静态单例代理：对委托 IID 直接返回自身（不释放）
+    *out = &HANDLER as *const _ as *mut c_void;
+    0
+}
+unsafe extern "system" fn handler_addref(_this: *mut c_void) -> u32 { 2 }
+unsafe extern "system" fn handler_release(_this: *mut c_void) -> u32 { 1 }
+unsafe extern "system" fn handler_invoke(_this: *mut c_void, _sender: *mut c_void, _args: *mut c_void) -> HRESULT {
+    let cb = ACTIVATION_CB.load(Ordering::Relaxed);
+    if cb != 0 {
+        let f: extern "C" fn() = std::mem::transmute(cb);
+        f();
+    }
+    0
+}
+static HANDLER_VTBL: HandlerVtbl = HandlerVtbl {
+    qi: handler_qi, addref: handler_addref,
+    release: handler_release, invoke: handler_invoke,
+};
+static HANDLER: ActivatedHandler = ActivatedHandler { vtbl: &HANDLER_VTBL };
 
 #[link(name = "ole32")]
 extern "system" {
@@ -96,7 +130,8 @@ unsafe fn rel(obj: *mut c_void) {
 }
 
 /// 在开始菜单安装带 AUMI 的快捷方式（桌面应用发 Toast 的必要条件），并绑定当前进程
-pub unsafe fn init() {
+pub unsafe fn init(activated: extern "C" fn()) {
+    ACTIVATION_CB.store(activated as usize, Ordering::Relaxed);
     let mut appdata = [0u16; 260];
     let n = GetEnvironmentVariableW(wide("APPDATA").as_ptr(), appdata.as_mut_ptr(), 260) as usize;
     if n > 0 && n < 260 {
@@ -183,6 +218,12 @@ pub unsafe fn show(emoji: &str) {
     rel(factory);
     rel(xml);
     if hr != 0 || toast.is_null() { rel(notifier); return; }
+
+    // IToastNotification::add_Activated（ABI 槽 11），点击通知时触发空回调（改用托盘右键菜单）
+    let add_activated: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut u64) -> HRESULT =
+        vcall(toast, 11);
+    let mut token = 0u64;
+    add_activated(toast, &HANDLER as *const _ as *mut c_void, &mut token);
 
     let show_fn: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT = vcall(notifier, 6);
     show_fn(notifier, toast);

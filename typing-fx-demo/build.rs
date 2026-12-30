@@ -1,8 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=icon.ico");
     println!("cargo:rerun-if-changed=icon.rc");
-    println!("cargo:rerun-if-changed=src/composition.cpp");
-    println!("cargo:rerun-if-changed=src/composition.h");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -21,8 +19,29 @@ fn main() {
         let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
         let ico = std::path::Path::new(&manifest).join("icon.ico")
             .to_string_lossy().replace('\\', "\\\\");
+        // Comctl32 v6 清单：启用 Win10/11 原生视觉样式（圆角、Fluent 主题、深色控件）
+        let manifest_src = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+      <supportedOS Id="{1f676c76-80e1-4239-95bb-83d0f6d0da78}"/>
+      <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/>
+    </application>
+  </compatibility>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>
+"#;
+        let manifest_path = out.join("app.manifest");
+        let _ = std::fs::write(&manifest_path, manifest_src);
         let rc_src = std::fs::read_to_string("icon.rc").unwrap_or_default()
             .replace("__ICON__", &ico)
+            .replace("__MANIFEST__", &manifest_path.to_string_lossy().replace('\\', "\\\\"))
             .replace("__COMMAVER__", &ver.replace('.', ","))
             .replace("__FULLVER__", &format!("{}.0", ver))
             .replace("__VER__", &short);
@@ -39,83 +58,6 @@ fn main() {
             _ => println!("cargo:warning=icon resource compile failed, exe will use default icon"),
         }
     }
-
-    let Some(cl) = find_cl() else {
-        println!("cargo:warning=MSVC cl.exe not found, composition backend unavailable");
-        return;
-    };
-    let Some(sdk) = find_sdk() else {
-        println!("cargo:warning=Windows SDK not found, composition backend unavailable");
-        return;
-    };
-    let inc = sdk.join("Include");
-    let Some(ver) = newest_dir(&inc) else { return };
-    let inc = inc.join(&ver);
-    let msvc_inc = cl.ancestors().nth(4).unwrap().join("include");
-    let obj = out.join("composition.obj");
-    let output = std::process::Command::new(&cl)
-        .arg("/nologo")
-        .args(["/std:c++20", "/EHsc", "/O2", "/MD", "/c"])
-        .arg(format!("/I{}", msvc_inc.display()))
-        .arg(format!("/I{}", inc.join("um").display()))
-        .arg(format!("/I{}", inc.join("ucrt").display()))
-        .arg(format!("/I{}", inc.join("shared").display()))
-        .arg(format!("/I{}", inc.join("cppwinrt").display()))
-        .arg(format!("/I{}", inc.join("winrt").display()))
-        .arg(format!("/Fo{}", obj.display()))
-        .arg("src/composition.cpp")
-        .output();
-    match output {
-        Ok(o) if o.status.success() => {
-            println!("cargo:rustc-link-arg={}", obj.display());
-            for lib in ["WindowsApp", "d3d11", "dxgi", "d2d1", "ole32", "oleaut32"] {
-                println!("cargo:rustc-link-lib={}", lib);
-            }
-        }
-        Ok(o) => panic!("composition.cpp compile failed:\n{}",
-            format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))),
-        Err(e) => panic!("cl.exe spawn failed: {}", e),
-    }
-}
-
-fn newest_dir(path: &std::path::Path) -> Option<String> {
-    let mut dirs: Vec<String> = std::fs::read_dir(path).ok()?
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    dirs.sort();
-    dirs.pop()
-}
-
-fn find_sdk() -> Option<std::path::PathBuf> {
-    for root in ["C:/Program Files (x86)/Windows Kits/10", "C:/Program Files/Windows Kits/10"] {
-        if std::path::Path::new(root).is_dir() {
-            return Some(std::path::PathBuf::from(root));
-        }
-    }
-    None
-}
-
-fn find_cl() -> Option<std::path::PathBuf> {
-    let mut cands: Vec<std::path::PathBuf> = Vec::new();
-    for root in ["C:/Program Files/Microsoft Visual Studio",
-                 "C:/Program Files (x86)/Microsoft Visual Studio"] {
-        let Ok(entries) = std::fs::read_dir(root) else { continue };
-        for e in entries.flatten() {
-            let Ok(editions) = std::fs::read_dir(e.path()) else { continue };
-            for ed in editions.flatten() {
-                let p = ed.path().join("VC/Tools/MSVC");
-                let Ok(vers) = std::fs::read_dir(&p) else { continue };
-                for v in vers.flatten() {
-                    let cl = v.path().join("bin/Hostx64/x64/cl.exe");
-                    if cl.is_file() { cands.push(cl); }
-                }
-            }
-        }
-    }
-    cands.sort();
-    cands.pop()
 }
 
 fn find_rc() -> Option<std::path::PathBuf> {

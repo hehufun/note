@@ -70,3 +70,7 @@
 - 无同步 ID：`SID` 常量也已删除，接口为 `<base>?p=<encodeURIComponent(path)>`（CF `https://note-sync.hehufun.workers.dev?p=...`，EO `/api/sync?p=...`）；KV key = path（EO 侧 `hexKey(path)`）。CF 已部署旧 Worker 对无 sid 请求会落到 key `::path` 仍可用，重新 `wrangler deploy` 后 key = `path`；旧 key 数据首次打开由本地自动重传。`fullUrl()` 只拼 `origin+pathname+#path`；keyPath 只剥离 `?api=`（用于切后端），不再剥离 `?id=`。无 `fallbackCopy`（剪贴板失败 toast ❌）；`localErr`/`cloudErr` 合并为单一 `err`。
 - 双后端保留：`APIS = { cf, eo:"/api/sync" }`，默认 cf，`?api=eo|cf` 切换并存 `note-hehu-fun-sync-api`。
 - 体积：index.html 16.4KB（gzip 4.9KB），CSS 2.7KB，JS 12.4KB。
+
+## 打字特效（typing-fx-demo）铁律
+- **每次改进必须升版本号**：任何功能、交互或视觉改动后，必须同步升 `typing-fx-demo/Cargo.toml` 的 `version`，并对应更新产物名 `target/release/打字特效 X.Y.exe` 与界面里的 `APP_VERSION`（`VX.Y`）。禁止复用旧版本号覆盖交付，方便判断改动是否生效。
+

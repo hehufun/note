@@ -2,3 +2,6 @@
 typing-fx-demo/target/
 *.obj
 /.workbuddy/backup
+/typing-fx-demo/_probe
+*.png
+*.bmp

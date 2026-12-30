@@ -1,34 +1,20 @@
 ﻿//! 系统级打字特效 demo（Windows）
 //! 低权限：WH_KEYBOARD_LL 低级键盘钩子，无需管理员、无需 DLL 注入。
-//! 渲染：Windows Composition API（DesktopWindowTarget），无全屏 DIB；空闲停帧。
-//! 清晰度：Direct2D + DirectWrite（ENABLE_COLOR_FONT）栅格化系统 COLRv1 原生彩色 emoji；
-//!         双线性插值旋转贴图；PerMonitorV2 DPI 感知。
+//! 渲染：5.6 软件光栅化（局部分层窗口 + 预乘 BGRA DIB + idle 隐藏），无 D3D11 / WinRT 常驻。
+//! 清晰度：DWrite 矢量分色层彩色 emoji（按尺寸档现渲，4K 无损）+ GDI 灰度字形，mip 最近邻旋转贴图；PerMonitorV2 DPI 感知。
 //! 光标定位：GetGUIThreadInfo + MapWindowPoints → MSAA OBJID_CARET → 鼠标兜底。
-//! 退出：系统托盘右键菜单「退出」。
+//! 托盘：左键暂停/开始，右键弹出原生菜单（模式/外观/开关/动作/退出）。
 
 #![allow(non_snake_case, non_camel_case_types)]
 #![windows_subsystem = "windows"]
 
+mod tray_menu;
+mod sw_render;
+mod dwrite_emoji;
+use sw_render::{FxItem, SwRenderer, sw_upload_sprite};
+use dwrite_emoji::DwriteEmoji;
 
-// ---------- C++/WinRT Composition 后端 ----------
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct FxItem {
-    kind: u32,
-    x: f32, y: f32,
-    x2: f32, y2: f32,
-    r: f32, w: f32, angle: f32, alpha: f32,
-    color: u32, sprite: u32,
-}
-extern "C" {
-    fn fx_comp_init(hwnd: HWND, desk_x: i32, desk_y: i32, desk_w: i32, desk_h: i32) -> i32;
-    fn fx_comp_shutdown();
-    fn fx_comp_upload_begin() -> i32;
-    fn fx_comp_upload_sprite(idx: u32, w: i32, h: i32, bgra: *const u8) -> i32;
-    fn fx_comp_upload_end();
-    fn fx_comp_clear();
-    fn fx_comp_frame(items: *const FxItem, count: i32) -> i32;
-}
+mod toast;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -137,60 +123,7 @@ struct ICONINFO {
 struct GUID { a: u32, b: u16, c: u16, d: [u8; 8] }
 #[repr(C)]
 struct VARIANT { vt: u16, r1: u16, r2: u16, r3: u16, lVal: i32, r4: i32 }
-#[repr(C)]
-struct D2D1_PIXEL_FORMAT { format: u32, alpha_mode: u32 }
-#[repr(C)]
-struct D2D1_RENDER_TARGET_PROPERTIES {
-    rt_type: u32, pixel_format: D2D1_PIXEL_FORMAT,
-    dpi_x: f32, dpi_y: f32, usage: u32, min_level: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct D2D1_RECT_F { left: f32, top: f32, right: f32, bottom: f32 }
-#[repr(C)]
-struct D2D1_COLOR_F { r: f32, g: f32, b: f32, a: f32 }
-
-// ---------- COM 最小虚表（索引对齐 Windows SDK 头文件） ----------
-type Fn1 = unsafe extern "system" fn(*mut c_void) -> i32;
-type Fn2 = unsafe extern "system" fn(*mut c_void, *mut u64, *mut u64) -> i32;
-
-#[repr(C)]
-struct IDWriteFactoryV {
-    _u: [usize; 3],
-    get_system_font_collection: unsafe extern "system" fn(*mut c_void, *mut *mut c_void, i32) -> i32,
-    _skip: [usize; 11],
-    create_text_format: unsafe extern "system" fn(*mut c_void, *const u16, *mut c_void,
-        u32, u32, u32, f32, *const u16, *mut *mut c_void) -> i32,
-}
-#[repr(C)]
-struct ID2D1FactoryV {
-    _u: [usize; 3],
-    _skip: [usize; 13],
-    create_dc_render_target: unsafe extern "system" fn(*mut c_void,
-        *const D2D1_RENDER_TARGET_PROPERTIES, *mut *mut c_void) -> i32,
-}
-#[repr(C)]
-struct ID2D1RenderTargetV {
-    _u: [usize; 3],
-    _s1: [usize; 5],
-    create_solid_color_brush: unsafe extern "system" fn(*mut c_void,
-        *const D2D1_COLOR_F, *mut c_void, *mut *mut c_void) -> i32,
-    _s2: [usize; 18],
-    draw_text: unsafe extern "system" fn(*mut c_void, *const u16, u32,
-        *mut c_void, *const D2D1_RECT_F, *mut c_void, u32, u32),
-    _s3: [usize; 6],
-    set_text_antialias_mode: unsafe extern "system" fn(*mut c_void, u32),
-    _s4: [usize; 12],
-    clear: unsafe extern "system" fn(*mut c_void, *const D2D1_COLOR_F),
-    begin_draw: Fn1,
-    end_draw: Fn2,
-}
-#[repr(C)]
-struct ID2D1DCRenderTargetV {
-    _u: [usize; 3],
-    _rt: [usize; 54],
-    bind_dc: unsafe extern "system" fn(*mut c_void, HDC, *const RECT) -> i32,
-}
+// ---------- COM 最小虚表（仅 MSAA 光标定位） ----------
 #[repr(C)]
 struct IAccessibleV {
     _u: [usize; 7], // IUnknown + IDispatch
@@ -216,9 +149,10 @@ const HC_ACTION: i32 = 0;
 const WM_KEYDOWN: u32 = 0x0100;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_RBUTTONDOWN: u32 = 0x0204;
+const WM_MBUTTONDOWN: u32 = 0x0207;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_TIMER: u32 = 0x0113;
-const WM_RBUTTONDOWN: u32 = 0x0204;
 const WM_NCHITTEST: u32 = 0x0084;
 const HTTRANSPARENT: isize = -1;
 const WM_SETCURSOR: u32 = 0x0020;
@@ -239,7 +173,6 @@ const WM_APP_FONT: u32 = 0x8006;
 const WM_APP_SOUND: u32 = 0x8007;
 const WM_APP_MOUSE: u32 = 0x8008;
 const WM_APP_WPM: u32 = 0x8009;
-const WM_APP_MENUCMD: u32 = 0x800A;
 const PM_REMOVE: u32 = 0x0001;
 const WS_POPUP: u32 = 0x8000_0000;
 const WS_EX_LAYERED: u32 = 0x0008_0000;
@@ -256,6 +189,8 @@ const SM_XVIRTUALSCREEN: i32 = 76;
 const SM_YVIRTUALSCREEN: i32 = 77;
 const SM_CXVIRTUALSCREEN: i32 = 78;
 const SM_CYVIRTUALSCREEN: i32 = 79;
+const SM_CXSMICON: i32 = 49;
+const SM_CYSMICON: i32 = 50;
 const VK_BACK: u32 = 0x08;
 const VK_RETURN: u32 = 0x0D;
 const VK_DELETE: u32 = 0x2E;
@@ -267,37 +202,24 @@ const NIF_MESSAGE: u32 = 0x01;
 const NIF_ICON: u32 = 0x02;
 const NIF_TIP: u32 = 0x04;
 const IDI_APPLICATION: usize = 32512;
-const MF_STRING: u32 = 0;
-const MF_SEPARATOR: u32 = 0x0000_0800;
-const MF_DISABLED: u32 = 0x0000_0002;
-const MF_GRAYED: u32 = 0x0000_0001;
-const MF_CHECKED: u32 = 0x0000_0008;
-const MF_POPUP: u32 = 0x0000_0010;
-const TPM_LEFTALIGN: u32 = 0x0000;
-const TPM_RETURNCMD: u32 = 0x0100;
-const APP_VERSION: &str = concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
-const IDM_EXIT: WPARAM = 1;
-const IDM_PILE: WPARAM = 2;
-const IDM_SIZE_1: WPARAM = 3;
-const IDM_SIZE_5: WPARAM = 7;
-const IDM_CAP_1: WPARAM = 8;
-const IDM_CAP_5: WPARAM = 12;
-const IDM_FONT_EMOJI: WPARAM = 13;
-const IDM_MILESTONE: WPARAM = 15;
-const IDM_THEME_AUTO: WPARAM = 16;
-const IDM_THEME_LIGHT: WPARAM = 18;
-const IDM_FONT_1: WPARAM = 20;
-const IDM_FEEL_1: WPARAM = 80;
-const IDM_FEEL_4: WPARAM = 83;
-const IDM_PIPA: WPARAM = 84;
-const IDM_WPM: WPARAM = 85;
-const IDM_BADGE_RESET: WPARAM = 88;
-const IDM_BADGE_LOCK: WPARAM = 92;
-const IDM_MOUSE_OFF: WPARAM = 93;
-const IDM_MOUSE_HALO: WPARAM = 95;
-const IDM_MODE_1: WPARAM = 89;
-const IDM_MODE_3: WPARAM = 91;
+const APP_VERSION: &str = concat!("V", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"));
 const WM_COMMAND: u32 = 0x0111;
+const WM_MENUSELECT: u32 = 0x011F;
+const WM_APP_TEST_SOUND: u32 = 0x800E;
+const WM_APP_DEMO: u32 = 0x8013;
+const MF_STRING: u32 = 0x0000_0000;
+const MF_GRAYED: u32 = 0x0000_0001;
+const MF_DISABLED: u32 = 0x0000_0002;
+const MF_POPUP: u32 = 0x0000_0010;
+const MF_SEPARATOR: u32 = 0x0000_0800;
+const MF_CHECKED: u32 = 0x0000_0008;
+const MF_UNCHECKED: u32 = 0x0000_0000;
+const MF_HILITE: u32 = 0x0000_0080;
+const TPM_LEFTALIGN: u32 = 0x0000;
+const TPM_RIGHTBUTTON: u32 = 0x0002;
+const TPM_RETURNCMD: u32 = 0x0100;
+const GWL_EXSTYLE: i32 = -20;
+const ERROR_SUCCESS: u32 = 0;
 const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOMOVE: u32 = 0x0002;
 const SWP_NOZORDER: u32 = 0x0004;
@@ -307,23 +229,15 @@ const MAX_FONT_MENU: usize = 60;
 const OBJID_CARET: u32 = 0xFFFF_FFF8;
 const CHILDID_SELF: i32 = 0;
 const VT_I4: u16 = 3;
-const DXGI_FORMAT_B8G8R8A8_UNORM: u32 = 87;
-const D2D1_ALPHA_MODE_PREMULTIPLIED: u32 = 1;
-const D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE: u32 = 2;
-const D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT: u32 = 4;
-const DWRITE_MEASURING_MODE_NATURAL: u32 = 1;
 
-const LV1: u32 = 16;
+// 单基准递推：只改 LV1，LV2 / 上限 / 琵琶音门槛随之抬高
+const LV1: u32 = 36;
 const LV2: u32 = LV1 + 20;
 const COMBO_CAP: u32 = LV2 + 20;
-const PIPA_LV1: u32 = 32; // 琵琶音门槛（连击 32 / 56 触发，里程碑仍是 16 / 36 / 56）
+const PIPA_LV1: u32 = LV1 + 16; // 琵琶音门槛（连击 52 / 76 触发，里程碑仍是 36 / 56 / 76）
 const COMBO_WINDOW_MS: u128 = 420;
 
-// IID_IDWriteFactory / IID_ID2D1Factory / IID_IAccessible（bytes_le）
-const IID_WRITE_FACTORY: GUID = GUID { a: 0xB859EE5A, b: 0xD838, c: 0x4B5B,
-    d: [0xA2, 0xE8, 0x1A, 0xDC, 0x7D, 0x93, 0xDB, 0x48] };
-const IID_D2D_FACTORY: GUID = GUID { a: 0x06152247, b: 0x6F50, c: 0x465A,
-    d: [0x92, 0x45, 0x11, 0x8B, 0xFD, 0x3B, 0x60, 0x07] };
+// IID_IAccessible（bytes_le）
 const IID_IACCESSIBLE: GUID = GUID { a: 0x618736E0, b: 0x3C3D, c: 0x11CF,
     d: [0x81, 0x0C, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71] };
 
@@ -347,6 +261,7 @@ extern "system" {
     fn DispatchMessageW(lpMsg: *const MSG) -> LRESULT;
     fn PostQuitMessage(nExitCode: i32);
     fn PostMessageW(hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> i32;
+    fn SendMessageW(hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
     fn GetSystemMetrics(nIndex: i32) -> i32;
     fn GetCursorPos(lpPoint: *mut POINT) -> i32;
     fn GetForegroundWindow() -> HWND;
@@ -367,15 +282,26 @@ extern "system" {
     fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> *mut c_void;
     fn LoadCursorW(hInstance: HINSTANCE, lpCursorName: *const u16) -> *mut c_void;
     fn SetCursor(hCursor: *mut c_void) -> *mut c_void;
-    fn CreatePopupMenu() -> HMENU;
-    fn AppendMenuW(hMenu: HMENU, uFlags: u32, uIDNewItem: WPARAM, lpNewItem: *const u16) -> i32;
-    fn TrackPopupMenu(hMenu: HMENU, uFlags: u32, x: i32, y: i32, nReserved: i32,
-        hWnd: HWND, prcRect: *const RECT) -> i32;
-    fn DestroyMenu(hMenu: HMENU) -> i32;
     fn SetForegroundWindow(hWnd: HWND) -> i32;
+    fn SetActiveWindow(hWnd: HWND) -> HWND;
+    fn SetFocus(hWnd: HWND) -> HWND;
+    fn BringWindowToTop(hWnd: HWND) -> i32;
+    fn AttachThreadInput(idAttach: u32, idAttachTo: u32, fAttach: i32) -> i32;
+    fn GetCurrentThreadId() -> u32;
+    fn SwitchToThread() -> i32;
+    fn SetLastError(dwErrCode: u32);
+    fn GetLastError() -> u32;
+    fn GetShellWindow() -> HWND;
+    fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
+    fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) -> isize;
+    fn SetWindowLongPtrW(hWnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
+    fn CreatePopupMenu() -> HMENU;
+    fn AppendMenuW(hMenu: HMENU, uFlags: u32, uIDNewItem: usize, lpNewItem: *const u16) -> i32;
+    fn DestroyMenu(hMenu: HMENU) -> i32;
+    fn TrackPopupMenu(hMenu: HMENU, uFlags: u32, x: i32, y: i32, nReserved: i32,
+        hWnd: HWND, prcRect: *const RECT) -> u32;
     fn CreateIconIndirect(piconinfo: *const ICONINFO) -> *mut c_void;
     fn DestroyIcon(hIcon: *mut c_void) -> i32;
-    fn MessageBoxW(hWnd: HWND, lpText: *const u16, lpCaption: *const u16, uType: u32) -> i32;
     fn MonitorFromWindow(hWnd: HWND, dwFlags: u32) -> HMONITOR;
     fn GetMonitorInfoW(hMonitor: HMONITOR, lpmi: *mut MONITORINFO) -> i32;
     fn GetDC(hWnd: HWND) -> HDC;
@@ -393,6 +319,7 @@ extern "system" {
     fn EnumWindows(lpEnumFunc: Option<unsafe extern "system" fn(HWND, LPARAM) -> i32>,
         lParam: LPARAM) -> i32;
     fn IsWindow(hWnd: HWND) -> i32;
+    fn IsWindowVisible(hWnd: HWND) -> i32;
     fn GetCurrentProcessId() -> u32;
     fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> *mut c_void;
     fn TerminateProcess(hProcess: *mut c_void, uExitCode: u32) -> i32;
@@ -438,25 +365,24 @@ extern "system" {
         pgi: *mut u16, iFlags: u32) -> u32;
     fn EnumFontFamiliesExW(hdc: HDC, lpLogfont: *const LOGFONTW,
         lpProc: *const c_void, lParam: LPARAM, dwFlags: u32) -> i32;
+    fn SetBkMode(hdc: HDC, mode: i32) -> i32;
+    fn SetTextColor(hdc: HDC, color: u32) -> u32;
+    fn ExtTextOutW(hdc: HDC, x: i32, y: i32, options: u32, lprect: *const RECT,
+        lpString: *const u16, c: u32, lpDx: *const i32) -> i32;
 }
 
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, pvAttr: *const c_void, cbAttr: i32) -> i32;
+}
+
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct LOGFONTW {
     lfHeight: i32, lfWidth: i32, lfEscapement: i32, lfOrientation: i32,
     lfWeight: i32, lfItalic: u8, lfUnderline: u8, lfStrikeOut: u8,
     lfCharSet: u8, lfOutPrecision: u8, lfClipPrecision: u8,
     lfQuality: u8, lfPitchAndFamily: u8, lfFaceName: [u16; 32],
-}
-
-#[link(name = "dwrite")]
-extern "system" {
-    fn DWriteCreateFactory(factoryType: u32, iid: *const GUID, factory: *mut *mut c_void) -> i32;
-}
-
-#[link(name = "d2d1")]
-extern "system" {
-    fn D2D1CreateFactory(factoryType: u32, iid: *const GUID,
-        options: *mut c_void, factory: *mut *mut c_void) -> i32;
 }
 
 #[link(name = "ole32")]
@@ -495,6 +421,8 @@ extern "system" {
     fn waveOutUnprepareHeader(hWaveOut: *mut c_void, pwh: *mut WAVEHDR, cbwh: u32) -> u32;
     fn waveOutReset(hWaveOut: *mut c_void) -> u32;
     fn waveOutClose(hWaveOut: *mut c_void) -> u32;
+    fn timeBeginPeriod(uPeriod: u32) -> u32;
+    fn timeEndPeriod(uPeriod: u32) -> u32;
 }
 
 const WHDR_DONE: u32 = 0x00000001;
@@ -502,6 +430,7 @@ const AUDIO_PAUSE: u32 = u32::MAX;
 const AUDIO_RESUME: u32 = u32::MAX - 1;
 const AUDIO_CHORD: u32 = 0xFFFFE; // 连击里程碑专属轻和弦（占 vk 字段，不占 combo 位）
 const AUDIO_SQUEAK: u32 = 0xFFFFD; // 打地鼠模式：充气锤「叽」橡胶挤压音
+const AUDIO_PREVIEW_BASE: u32 = 0xFFFFA; // 悬停声效档位试听（+0 柔润 / +1 清脆 / +2 复古）
 
 // ---------- 层次化敲击音效（对齐网页 fx.js：滤波噪声瞬态 + 低频体感 + 中频点击 + 连击五声泛音） ----------
 // 纯整数相位/滤波，零外部资源；空闲时 waveOut 复位并阻塞 recv，CPU≈0。
@@ -510,7 +439,7 @@ const AUDIO_SR: u32 = 22050;
 const AUDIO_CHUNK: usize = 256;  // ~11.6ms / 缓冲
 const AUDIO_BUFS: usize = 4;     // ~46ms 队列
 const MAX_VOICES: usize = 16;
-const SHIMMER_FROM: u32 = 8;     // 连击到此开始叠加五声音阶泛音
+const SHIMMER_FROM: u32 = 16;    // 连击到此开始叠加五声音阶泛音
 const SCALE_X16: [u32; 5] = [8372, 9398, 10548, 12544, 14080]; // C5 D5 E5 G5 A5 (Hz×16)
 const FEEL_NAMES: [&str; 4] = ["柔润", "清脆", "复古", "无声音"];
 
@@ -559,15 +488,14 @@ fn env_pluck(age: u32, dur: u32) -> i32 {
 }
 
 #[inline]
-fn feel_params() -> (i32, i32, i32, i32, i32, bool) {
+fn feel_params_of(feel: u32) -> (i32, i32, i32, i32, i32, bool) {
     // (低通系数%, 去直流%, 体感%, 中频%, 噪声%, 复古三角体感)
-    match FEEL.load(Ordering::Relaxed).min(2) {
+    match feel.min(2) {
         1 => (150, 140, 72, 135, 105, false),  // 清脆：高频更亮、低频更轻
         2 => (65, 0, 120, 85, 80, true),       // 复古：低通木质敲击、短促
         _ => (100, 100, 100, 100, 100, false), // 柔润：默认分层手感
     }
 }
-
 #[inline]
 fn pct(v: i32, k: i32) -> i32 { (v as i64 * k as i64 / 100) as i32 }
 
@@ -637,24 +565,27 @@ fn push_audio_ev(voices: &mut Vec<Voice>, ev: u32) {
                 voices.push(v);
             }
         }
+    } else if ev >= AUDIO_PREVIEW_BASE && ev <= AUDIO_PREVIEW_BASE + 2 {
+        if voices.len() >= MAX_VOICES { voices.remove(0); }
+        voices.push(make_voice(0x41, ev - AUDIO_PREVIEW_BASE));
     } else if ev == AUDIO_SQUEAK {
         if voices.len() >= MAX_VOICES { voices.remove(0); }
         voices.push(make_squeak(0x7A1F_3C9B ^ (voices.len() as u32 + 1)));
     } else {
         if voices.len() >= MAX_VOICES { voices.remove(0); }
-        voices.push(make_voice(ev));
+        voices.push(make_voice(ev, FEEL.load(Ordering::Relaxed)));
     }
 }
 
 #[inline]
-fn make_voice(ev: u32) -> Voice {
+fn make_voice(ev: u32, feel: u32) -> Voice {
     let vk = ev & 0xFFFFF;
     let combo = (ev >> 20).min(56);
     let cb = combo.min(40) as i32;
     let mut rng = 0x9E37_79B9u32.wrapping_mul(vk ^ 0x45D9_3B5).wrapping_add(combo + 1);
     rng ^= rng >> 16;
     let j = ((rng & 15) as i64 - 7) as i32; // ±7 抖动，避免连打机械重复
-    let (lp_k, dc_k, body_k, mid_k, noise_k, retro) = feel_params();
+    let (lp_k, dc_k, body_k, mid_k, noise_k, retro) = feel_params_of(feel);
     let dur_k = if retro { 75 } else { 100 };
 
     // 系数 ≈ 1-exp(-2πfc/SR) 定点 16bit
@@ -906,13 +837,16 @@ static MOUSE_WATCH_HW: AtomicUsize = AtomicUsize::new(0);
 unsafe extern "system" fn mouse_watch_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION {
         let ms = &*(lparam as *const MSLLHOOKSTRUCT);
-        if wparam == WM_LBUTTONDOWN as usize || wparam == WM_RBUTTONDOWN as usize {
+        if wparam == WM_LBUTTONDOWN as usize || wparam == WM_RBUTTONDOWN as usize
+            || wparam == WM_MBUTTONDOWN as usize {
             let main = HW.load(Ordering::Relaxed) as HWND;
             if !main.is_null() && ACTIVE.load(Ordering::Relaxed)
                 && MOUSE_FX.load(Ordering::Relaxed) != 0 {
-                let btn = if wparam == WM_RBUTTONDOWN as usize { 1usize } else { 0 };
-                let wp = ((btn << 16) | ((ms.pt.x as usize) & 0xFFFF)) as WPARAM;
-                PostMessageW(main, WM_APP_MOUSE, wp, ms.pt.y as LPARAM);
+                let btn = if wparam == WM_RBUTTONDOWN as usize { 1usize }
+                    else if wparam == WM_MBUTTONDOWN as usize { 2usize } else { 0 };
+                // x/y 可含负值（副屏在虚拟屏幕左侧），按有符号 16 位打包，避免截断丢符号
+                let lp = (((ms.pt.y as u32) & 0xFFFF) << 16) | ((ms.pt.x as u32) & 0xFFFF);
+                PostMessageW(main, WM_APP_MOUSE, btn as WPARAM, lp as LPARAM);
             }
         } else if wparam == WM_MOUSEWHEEL as usize
             && WPM_ON.load(Ordering::Relaxed) && !BADGE_LOCK.load(Ordering::Relaxed) {
@@ -966,7 +900,7 @@ fn is_typing_key(vk: u32) -> bool {
         0x70..=0x7F | 0x90..=0x91 | 0xA0..=0xA5)
 }
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 static HW: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(true);
@@ -980,6 +914,9 @@ fn sound_on() -> bool { FEEL.load(Ordering::Relaxed) != 3 }
 static THEME: AtomicU32 = AtomicU32::new(0);      // 0=自动，1=深色，2=浅色（黑白适配）
 static SIZE_LEVEL: AtomicU32 = AtomicU32::new(0); // 0=自动，1..5=小/中/大/超大/极大
 static CAP_LEVEL: AtomicU32 = AtomicU32::new(3);  // 1..5=少/中/多/超多/非常多
+static DESK_X: AtomicI32 = AtomicI32::new(0);
+static DESK_Y: AtomicI32 = AtomicI32::new(0);
+static DESK_W: AtomicI32 = AtomicI32::new(1920);
 static DESK_H: AtomicI32 = AtomicI32::new(1080);
 // 标徽拖动定位（常驻穿透，未锁定时按住标徽即可拖动）
 static BADGE_X: AtomicI32 = AtomicI32::new(i32::MIN); // 自定义左上角，i32::MIN=自动锚点
@@ -988,11 +925,60 @@ static BADGE_LOCK: AtomicBool = AtomicBool::new(false);
 static BADGE_SIZE: AtomicI32 = AtomicI32::new(48); // 标徽字号 10..220，滚轮调节
 static BADGE_DRAG: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 static BADGE_HW: AtomicUsize = AtomicUsize::new(0);
+static DEMO_SEQ: AtomicU32 = AtomicU32::new(0);
 static MODE: AtomicU32 = AtomicU32::new(0); // 0=光环 1=打地鼠 2=对线
+static CHAOS_COLOR: AtomicBool = AtomicBool::new(false); // 乱跳配色：每帧随机换色 + emoji 通道错乱
 const MODE_NAMES: [&str; 3] = ["光环", "打地鼠", "对线"];
 
+// 右键菜单悬停预览：只响应能直观展示效果的选项，循环或单次由 FxState 托管
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MenuPreview {
+    None,
+    Halo, Mole, Versus,
+    MouseRays, MouseRing,
+    Size(u32), Cap(u32), Pile,
+    Sound(u32), Demo,
+}
+
+static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+struct FrameCtx {
+    state: *mut FxState,
+    cache: *mut GlyphCache,
+    badge: *mut BadgeWindow,
+    sprites: *mut TextSprites,
+    render: *mut SwRenderer,
+    audio: mpsc::Sender<u32>,
+}
+static FRAME_CTX: AtomicPtr<FrameCtx> = AtomicPtr::new(null_mut());
+
+/// 菜单打开期间由 WM_TIMER(2) 驱动，动画照常渲染
+unsafe fn menu_tick() {
+    if !MENU_OPEN.load(Ordering::Relaxed) { return; }
+    let p = FRAME_CTX.load(Ordering::Relaxed);
+    if p.is_null() { return; }
+    let c = &mut *p;
+    (*c.cache).tick(2);
+    (*c.state).tick_preview(&mut *c.cache, &c.audio);
+    let items = render_frame(&mut *c.state, &mut *c.badge, &mut *c.sprites);
+    (*c.render).frame(&items);
+}
+
+/// 菜单某一项被高亮时更新预览（None=停止循环）
+unsafe fn menu_preview_at(pv: MenuPreview, x: f32, y: f32, audio: &mpsc::Sender<u32>) {
+    let p = FRAME_CTX.load(Ordering::Relaxed);
+    if p.is_null() { return; }
+    let c = &mut *p;
+    (*c.state).set_preview(pv, x, y, &mut *c.cache, audio);
+}
+
+/// 乱跳配色：高饱和亮色轮，深浅背景都醒目
+const CHAOS_PALETTE: [[u8; 3]; 8] = [
+    [255, 60, 90], [255, 165, 40], [255, 235, 60], [90, 240, 90],
+    [40, 220, 240], [70, 130, 255], [200, 80, 255], [255, 90, 210],
+];
+
 const SIZE_SCALES: [f32; 6] = [0.0, 0.75, 1.0, 1.5, 2.0, 3.0];
-const CAP_VALUES: [usize; 6] = [0, 120, 220, 360, 560, 900];
+const CAP_VALUES: [usize; 6] = [0, 250, 500, 700, 2000, 5000];
 
 fn auto_size_level(desk_h: i32) -> u32 {
     if desk_h > 1800 { 5 } else if desk_h > 1200 { 3 } else { 2 }
@@ -1002,6 +988,11 @@ fn effective_size_level() -> u32 {
     if l == 0 { auto_size_level(DESK_H.load(Ordering::Relaxed)) } else { l }
 }
 fn size_scale() -> f32 { SIZE_SCALES[effective_size_level() as usize] }
+/// 按当前尺寸档矢量出图的 em 像素：4K 档 192px（显示 90~126px，超采样无损）
+fn emoji_em_size() -> f32 {
+    const EM: [f32; 6] = [0.0, 96.0, 96.0, 128.0, 160.0, 192.0];
+    EM[effective_size_level() as usize]
+}
 fn cap_total() -> usize { CAP_VALUES[CAP_LEVEL.load(Ordering::Relaxed) as usize] }
 
 fn settings_path() -> Option<std::path::PathBuf> {
@@ -1010,7 +1001,8 @@ fn settings_path() -> Option<std::path::PathBuf> {
 }
 struct Settings { pile: bool, size: u32, cap: u32, font: u32,
     theme: u32, milestone: bool, pipa: bool, wpm: bool, mouse_fx: u32, feel: u32,
-    mode: u32, badge_lock: bool, badge_size: i32, badge_pos: Option<(i32, i32)> }
+    mode: u32, chaos: bool, badge_lock: bool, badge_size: i32,
+    badge_pos: Option<(i32, i32)> }
 
 fn load_settings() -> Settings {
     let s = settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
@@ -1038,6 +1030,7 @@ fn load_settings() -> Settings {
         },
         theme: get("theme=").filter(|&v| v <= 2).unwrap_or(0),
         mode: get("mode=").filter(|&v| v <= 2).unwrap_or(0),
+        chaos: flag("chaos"),
         badge_lock: flag("lock"),
         badge_size: get_i("bsize=").filter(|&v| (10..=220).contains(&v)).unwrap_or(48),
         badge_pos: get_i("bx=").zip(get_i("by=")),
@@ -1053,7 +1046,7 @@ fn save_settings() {
             format!("bx={}\nby={}\n", bx, by)
         } else { String::new() };
         let _ = std::fs::write(p, format!(
-            "pile={}\nsize={}\ncap={}\nfont={}\ntheme={}\nmilestone={}\npipa={}\nwpm={}\nmouse={}\nmfx={}\nfeel={}\nmode={}\nlock={}\nbsize={}\n{}",
+            "pile={}\nsize={}\ncap={}\nfont={}\ntheme={}\nmilestone={}\npipa={}\nwpm={}\nmouse={}\nmfx={}\nfeel={}\nmode={}\nchaos={}\nlock={}\nbsize={}\n{}",
             b(PILE.load(Ordering::Relaxed)),
             SIZE_LEVEL.load(Ordering::Relaxed), CAP_LEVEL.load(Ordering::Relaxed),
             FONT_LEVEL.load(Ordering::Relaxed),
@@ -1063,6 +1056,7 @@ fn save_settings() {
             b(WPM_ON.load(Ordering::Relaxed)),
             b(MOUSE_FX.load(Ordering::Relaxed) != 0), MOUSE_FX.load(Ordering::Relaxed),
             FEEL.load(Ordering::Relaxed), MODE.load(Ordering::Relaxed),
+            b(CHAOS_COLOR.load(Ordering::Relaxed)),
             b(BADGE_LOCK.load(Ordering::Relaxed)), BADGE_SIZE.load(Ordering::Relaxed), pos));
     }
 }
@@ -1088,8 +1082,8 @@ fn is_dark() -> bool {
     match THEME.load(Ordering::Relaxed) { 1 => true, 2 => false, _ => system_dark() }
 }
 
-/// 原生菜单跟随进程深浅色策略（uxtheme 导出序号 104/135/136，Win10 1903+）
-unsafe fn apply_menu_theme(dark: bool) {
+/// 窗口跟随进程深浅色策略（uxtheme 导出序号 104/135/136，Win10 1903+）
+unsafe fn apply_window_theme(dark: bool) {
     static UXTHEME: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     let h = *UXTHEME.get_or_init(|| {
         let name: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
@@ -1106,6 +1100,30 @@ unsafe fn apply_menu_theme(dark: bool) {
     if let Some(f) = set_pref { f(if dark { 2 } else { 3 }); }
     if let Some(f) = refresh { f(); }
     if let Some(f) = flush { f(); }
+}
+
+/// uxtheme  ordinal 133：允许单个窗口/控件进入深色模式（Win10 1809+）
+unsafe fn allow_dark(hwnd: HWND, dark: bool) {
+    static UXTHEME: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let h = *UXTHEME.get_or_init(|| {
+        let name: Vec<u16> = "uxtheme.dll\0".encode_utf16().collect();
+        LoadLibraryW(name.as_ptr()) as usize
+    });
+    if h == 0 { return; }
+    let f: Option<unsafe extern "system" fn(HWND, i32) -> i32> =
+        std::mem::transmute(GetProcAddress(h as HINSTANCE, 133 as *const u8));
+    if let Some(f) = f { f(hwnd, dark as i32); }
+}
+
+/// 标题栏跟随应用深浅色（DWMWA_USE_IMMERSIVE_DARK_MODE 20/19 + uxtheme 133）
+unsafe fn titlebar_theme(hwnd: HWND, dark: bool) {
+    if hwnd.is_null() { return; }
+    let v = dark as i32;
+    let p = &v as *const i32 as *const c_void;
+    if DwmSetWindowAttribute(hwnd, 20, p, 4) != 0 {
+        DwmSetWindowAttribute(hwnd, 19, p, 4);
+    }
+    allow_dark(hwnd, dark);
 }
 
 /// 深浅背景两套特效配色：深色用亮霓虹，浅色用高饱和深色，白底上也清晰
@@ -1127,12 +1145,15 @@ fn trail_palette(del: bool) -> [[u8; 3]; 6] {
         else { [[225, 140, 0], [0, 130, 220], [205, 45, 145], [25, 150, 60], [105, 85, 215], [70, 75, 90]] }
     }
 }
-/// 鼠标火花配色：左键冷色，右键暖色，便于区分
-fn mouse_palette(right: bool) -> [u8; 3] {
-    if is_dark() {
-        if right { [255, 175, 110] } else { [150, 230, 255] }
-    } else {
-        if right { [220, 95, 20] } else { [0, 135, 225] }
+/// 鼠标火花配色：左键冷蓝，右键暖橙，中键紫，便于区分
+fn mouse_palette(btn: u32) -> [u8; 3] {
+    match (btn, is_dark()) {
+        (1, true) => [255, 175, 110],
+        (1, false) => [220, 95, 20],
+        (2, true) => [240, 105, 255],
+        (2, false) => [185, 35, 205],
+        (_, true) => [150, 230, 255],
+        (_, false) => [0, 135, 225],
     }
 }
 static FONT_LEVEL: AtomicU32 = AtomicU32::new(0); // 0=emoji，1..=60=系统字体序号
@@ -1207,215 +1228,33 @@ fn caret_screen_pos(desk: &Desktop) -> POINT {
     p
 }
 
-unsafe fn menu_item(menu: HMENU, flags: u32, id: WPARAM, text: &str) {
-    let t: Vec<u16> = format!("{}\0", text).encode_utf16().collect();
-    AppendMenuW(menu, flags, id, t.as_ptr());
-}
-
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         // 明确把鼠标命中测试交给下层窗口：缺了它全屏置顶层会吞掉任务栏点击
-        WM_NCHITTEST => { return HTTRANSPARENT; }
-        WM_DESTROY => { PostQuitMessage(0); return 0; }
-        WM_CLOSE => { DestroyWindow(hwnd); return 0; }
+        WM_NCHITTEST => HTTRANSPARENT,
+        WM_DESTROY => { PostQuitMessage(0); 0 }
+        WM_CLOSE => { DestroyWindow(hwnd); 0 }
+        // 只处理菜单命令（HIWORD=0），忽略控件通知避免误触
+        WM_COMMAND if (wparam >> 16) == 0 => { tray_menu::dispatch_command(hwnd, wparam); 0 }
+        WM_TIMER if wparam == 2 => { menu_tick(); 0 }
+        WM_MENUSELECT => {
+            tray_menu::on_menu_select(lparam as HMENU, (wparam & 0xFFFF) as u32,
+                                      (wparam >> 16) as u32);
+            0
+        }
         WM_APP_TRAY => {
             if lparam as u32 == WM_LBUTTONUP {
                 PostMessageW(hwnd, WM_APP_TOGGLE, 0, 0);
-                return 0;
+            } else if lparam as u32 == WM_RBUTTONUP {
+                tray_menu::show_tray_menu(hwnd);
             }
-            if lparam as u32 == WM_RBUTTONUP {
-                let mut pt = POINT { x: 0, y: 0 };
-                GetCursorPos(&mut pt);
-                let h = hwnd as usize;
-                std::thread::spawn(move || unsafe { show_tray_menu(h as HWND, pt); });
-                return 0;
-            }
-            return 0;
+            0
         }
-        WM_COMMAND => { handle_menu_cmd(hwnd, wparam & 0xFFFF); return 0; }
-        WM_APP_MENUCMD => { handle_menu_cmd(hwnd, wparam); return 0; }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
 
-/// 托盘菜单在独立线程显示：TrackPopupMenu 是模态阻塞调用，放主线程会冻结特效渲染
-unsafe fn show_tray_menu(hwnd: HWND, pt: POINT) {
-    // TrackPopupMenu 要求所属窗口属于调用线程；在菜单线程建一个隐藏宿主窗口
-    static CLS: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    let atom = *CLS.get_or_init(|| {
-        let name: Vec<u16> = "TypingFxMenuHelper\0".encode_utf16().collect();
-        let mut wc: WNDCLASSW = zeroed();
-        wc.lpfnWndProc = Some(DefWindowProcW);
-        wc.hInstance = GetModuleHandleW(null());
-        wc.lpszClassName = name.as_ptr();
-        RegisterClassW(&wc)
-    });
-    let helper = CreateWindowExW(0, atom as usize as *const u16, null(),
-        0, 0, 0, 0, 0, null_mut(), null_mut(), GetModuleHandleW(null()), null_mut());
-    if !helper.is_null() { SetForegroundWindow(helper); }
-    apply_menu_theme(is_dark());
-    let menu = CreatePopupMenu();
-    if !menu.is_null() {
-        let chk = |on: bool| if on { MF_CHECKED } else { 0 };
-        menu_item(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0,
-                  &format!("打字特效 {}", APP_VERSION));
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        let mode_sub = CreatePopupMenu();
-        if !mode_sub.is_null() {
-            let cur = MODE.load(Ordering::Relaxed);
-            for (i, label) in MODE_NAMES.iter().enumerate() {
-                let lv = i as u32;
-                menu_item(mode_sub, MF_STRING | chk(lv == cur),
-                          IDM_MODE_1 + i as WPARAM, label);
-            }
-            menu_item(menu, MF_STRING | MF_POPUP, mode_sub as WPARAM, "模式");
-        }
-        let feel_sub = CreatePopupMenu();
-        if !feel_sub.is_null() {
-            let cur = FEEL.load(Ordering::Relaxed);
-            for (i, label) in FEEL_NAMES.iter().enumerate() {
-                let lv = i as u32;
-                menu_item(feel_sub, MF_STRING | chk(lv == cur),
-                          IDM_FEEL_1 + i as WPARAM, label);
-            }
-            menu_item(menu, MF_STRING | MF_POPUP, feel_sub as WPARAM, "声效");
-        }
-        menu_item(menu, MF_STRING | chk(PIP_A.load(Ordering::Relaxed)),
-                  IDM_PIPA, "琵琶音");
-        menu_item(menu, MF_STRING | chk(MILESTONE.load(Ordering::Relaxed)),
-                  IDM_MILESTONE, "连击里程碑");
-        menu_item(menu, MF_STRING | chk(WPM_ON.load(Ordering::Relaxed)),
-                  IDM_WPM, "键速标徽");
-        menu_item(menu, MF_STRING | chk(BADGE_LOCK.load(Ordering::Relaxed)),
-                  IDM_BADGE_LOCK, "锁定标徽");
-        menu_item(menu, MF_STRING, IDM_BADGE_RESET, "重置标徽");
-        let mouse_sub = CreatePopupMenu();
-        if !mouse_sub.is_null() {
-            let cur = MOUSE_FX.load(Ordering::Relaxed);
-            for (i, label) in ["关闭", "四射", "光圈"].iter().enumerate() {
-                let lv = i as u32;
-                menu_item(mouse_sub, MF_STRING | chk(lv == cur),
-                          IDM_MOUSE_OFF + i as WPARAM, label);
-            }
-            menu_item(menu, MF_STRING | MF_POPUP, mouse_sub as WPARAM, "鼠标点击特效");
-        }
-        menu_item(menu, MF_STRING | chk(PILE.load(Ordering::Relaxed)),
-                  IDM_PILE, "底部 emoji 堆叠");
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        let sub = CreatePopupMenu();
-        if !sub.is_null() {
-            let cur = effective_size_level();
-            for (i, label) in ["小", "中", "大", "超大", "极大"].iter().enumerate() {
-                let lv = (i + 1) as u32;
-                menu_item(sub, MF_STRING | chk(lv == cur),
-                          IDM_SIZE_1 + i as WPARAM, label);
-            }
-            menu_item(menu, MF_STRING | MF_POPUP, sub as WPARAM, "emoji 大小");
-        }
-        let sub2 = CreatePopupMenu();
-        if !sub2.is_null() {
-            let cur = CAP_LEVEL.load(Ordering::Relaxed);
-            for (i, label) in ["少", "中", "多", "超多", "非常多"].iter().enumerate() {
-                let lv = (i + 1) as u32;
-                menu_item(sub2, MF_STRING | chk(lv == cur),
-                          IDM_CAP_1 + i as WPARAM, label);
-            }
-            menu_item(menu, MF_STRING | MF_POPUP, sub2 as WPARAM, "粒子上限");
-        }
-        let sub3 = CreatePopupMenu();
-        if !sub3.is_null() {
-            let cur = FONT_LEVEL.load(Ordering::Relaxed);
-            menu_item(sub3, MF_STRING | chk(cur == 0),
-                      IDM_FONT_EMOJI, "emoji（默认）");
-            AppendMenuW(sub3, MF_SEPARATOR, 0, null());
-            for (i, name) in system_font_names().iter().take(MAX_FONT_MENU).enumerate() {
-                let lv = (i + 1) as u32;
-                menu_item(sub3, MF_STRING | chk(lv == cur),
-                          IDM_FONT_1 + i as WPARAM, name);
-            }
-            menu_item(menu, MF_STRING | MF_POPUP, sub3 as WPARAM, "字体");
-        }
-        let sub4 = CreatePopupMenu();
-        if !sub4.is_null() {
-            let cur = THEME.load(Ordering::Relaxed);
-            for (i, label) in ["自动", "深色", "浅色"].iter().enumerate() {
-                let lv = i as u32;
-                menu_item(sub4, MF_STRING | chk(lv == cur),
-                          IDM_THEME_AUTO + i as WPARAM, label);
-            }
-            menu_item(menu, MF_STRING | MF_POPUP, sub4 as WPARAM, "黑白主题");
-        }
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        menu_item(menu, MF_STRING, IDM_EXIT, "退出");
-        let cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_RETURNCMD,
-                                 pt.x, pt.y, 0, helper, null());
-        DestroyMenu(menu);
-        if !helper.is_null() { DestroyWindow(helper); }
-        if cmd != 0 { PostMessageW(hwnd, WM_APP_MENUCMD, cmd as WPARAM, 0); }
-    }
-}
-
-unsafe fn handle_menu_cmd(hwnd: HWND, c: WPARAM) {
-    if c == IDM_EXIT {
-        DestroyWindow(hwnd);
-    } else if c == IDM_PILE {
-        PILE.store(!PILE.load(Ordering::Relaxed), Ordering::Relaxed);
-        save_settings();
-        PostMessageW(hwnd, WM_APP_PILE, 0, 0);
-    } else if c == IDM_MILESTONE {
-        MILESTONE.store(!MILESTONE.load(Ordering::Relaxed), Ordering::Relaxed);
-        save_settings();
-    } else if c == IDM_PIPA {
-        PIP_A.store(!PIP_A.load(Ordering::Relaxed), Ordering::Relaxed);
-        save_settings();
-    } else if c == IDM_WPM {
-        WPM_ON.store(!WPM_ON.load(Ordering::Relaxed), Ordering::Relaxed);
-        save_settings();
-        PostMessageW(hwnd, WM_APP_WPM, 0, 0);
-    } else if c == IDM_BADGE_LOCK {
-        let lock = !BADGE_LOCK.load(Ordering::Relaxed);
-        BADGE_LOCK.store(lock, Ordering::Relaxed);
-        *BADGE_DRAG.lock().unwrap() = None;
-        ReleaseCapture();
-        let bh = BADGE_HW.load(Ordering::Relaxed) as HWND;
-        if !bh.is_null() { set_badge_hit(bh, lock); }
-        save_settings();
-    } else if c == IDM_BADGE_RESET {
-        BADGE_SIZE.store(48, Ordering::Relaxed);
-        BADGE_X.store(i32::MIN, Ordering::Relaxed);
-        BADGE_Y.store(i32::MIN, Ordering::Relaxed);
-        save_settings();
-        PostMessageW(hwnd, WM_NULL, 0, 0);
-    } else if (IDM_MOUSE_OFF..=IDM_MOUSE_HALO).contains(&c) {
-        MOUSE_FX.store((c - IDM_MOUSE_OFF) as u32, Ordering::Relaxed);
-        save_settings();
-    } else if (IDM_MODE_1..=IDM_MODE_3).contains(&c) {
-        MODE.store((c - IDM_MODE_1) as u32, Ordering::Relaxed);
-        save_settings();
-        PostMessageW(hwnd, WM_NULL, 0, 0);
-    } else if (IDM_FEEL_1..=IDM_FEEL_4).contains(&c) {
-        FEEL.store((c - IDM_FEEL_1) as u32, Ordering::Relaxed);
-        save_settings();
-        PostMessageW(hwnd, WM_APP_SOUND, 0, 0);
-    } else if (IDM_THEME_AUTO..=IDM_THEME_LIGHT).contains(&c) {
-        THEME.store((c - IDM_THEME_AUTO) as u32, Ordering::Relaxed);
-        save_settings();
-    } else if (IDM_SIZE_1..=IDM_SIZE_5).contains(&c) {
-        SIZE_LEVEL.store((c - IDM_SIZE_1 + 1) as u32, Ordering::Relaxed);
-        save_settings();
-        PostMessageW(hwnd, WM_APP_SIZE, 0, 0);
-    } else if (IDM_CAP_1..=IDM_CAP_5).contains(&c) {
-        CAP_LEVEL.store((c - IDM_CAP_1 + 1) as u32, Ordering::Relaxed);
-        save_settings();
-    } else if c == IDM_FONT_EMOJI
-        || (IDM_FONT_1..=IDM_FONT_1 + MAX_FONT_MENU as WPARAM - 1).contains(&c) {
-        FONT_LEVEL.store(if c == IDM_FONT_EMOJI { 0 } else { (c - IDM_FONT_1 + 1) as u32 }, Ordering::Relaxed);
-        save_settings();
-        PostMessageW(hwnd, WM_APP_FONT, 0, 0);
-    }
-}
-
-// ---------- 系统字体按需栅格化（Direct2D COLRv1，预乘 BGRA） ----------
+// ---------- 系统字体按需栅格化（DWrite 矢量分色层 + GDI 灰度，预乘 BGRA） ----------
 const EMOJI_CHARS: [&str; 36] = [
     "🔥", "🎉", "💥", "✨", "🌟", "🚀", "💫", "⭐", "🎊", "⚡", "🌸", "😀",
     "😂", "🥳", "😎", "🤩", "😍", "🤗", "🍀", "🌈", "🌻", "🍓", "🍒", "🍉",
@@ -1425,57 +1264,30 @@ const PALETTE: [[u8; 3]; 6] = [
     [255, 235, 160], [130, 235, 255], [255, 140, 210],
     [180, 255, 170], [190, 190, 255], [255, 255, 255],
 ];
-const GLYPH_SLOTS: usize = 120;
+const GLYPH_SLOTS: usize = 48;
 
-// 参考图抠图生成的预乘 BGRA 精灵（编译期内嵌，零运行时解码）
+// 参考图抠图预乘 BGRA 精灵（编译期内嵌，零 D2D/D3D 依赖）
 include!("hammer_data.rs");
 include!("mole_data.rs");
 
 struct EmojiSprite { data: Vec<u8>, w: usize, h: usize }
 
+/// 纯 GDI 灰度抗锯齿字形栅格器：不创建 D2D/DWrite/D3D 上下文，不加载 GPU 驱动
 struct GlyphRaster {
-    tf: *mut c_void, rt: *mut c_void,
-    hdc: HDC, hbm: HBITMAP, bits: *mut c_void,
+    hdc: HDC, hbm: HBITMAP, hf: HBITMAP, bits: *mut c_void,
     cw: usize, ch: usize,
 }
 
 impl GlyphRaster {
-    /// 临时 DWrite 工厂只用来创建 TextFormat，创建后立即释放：
-    /// 避免常驻 IDWriteFontCollection（约 270MB 私有内存）
-    unsafe fn make_tf(family: &str, size: f32) -> *mut c_void {
-        let mut wf = null_mut();
-        if DWriteCreateFactory(0, &IID_WRITE_FACTORY, &mut wf) != 0 || wf.is_null() { return null_mut(); }
-        let name: Vec<u16> = format!("{}\0", family).encode_utf16().collect();
-        let locale: Vec<u16> = "en-US\0".encode_utf16().collect();
-        let mut tf = null_mut();
-        let hr = (vtbl::<IDWriteFactoryV>(wf).create_text_format)(
-            wf, name.as_ptr(), null_mut(), 400, 0, 5, size, locale.as_ptr(), &mut tf);
-        release(wf);
-        if hr != 0 { null_mut() } else { tf }
-    }
-
     unsafe fn new(size: f32, family: &str) -> Option<Self> {
-        Self::new_ex(size, family, 256, 256)
+        Self::new_ex(size, family, 160, 160)
     }
     unsafe fn new_ex(size: f32, family: &str, cw: usize, ch: usize) -> Option<Self> {
-        let tf = Self::make_tf(family, size);
-        if tf.is_null() { return None; }
-
-        let mut df = null_mut();
-        if D2D1CreateFactory(0, &IID_D2D_FACTORY, null_mut(), &mut df) != 0 || df.is_null() {
-            release(tf); return None;
-        }
-        let props = D2D1_RENDER_TARGET_PROPERTIES {
-            rt_type: 0,
-            pixel_format: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                                               alpha_mode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-            dpi_x: 96.0, dpi_y: 96.0, usage: 0, min_level: 0,
-        };
-        let mut rt = null_mut();
-        if (vtbl::<ID2D1FactoryV>(df).create_dc_render_target)(df, &props, &mut rt) != 0 || rt.is_null() {
-            release(df); release(tf); return None;
-        }
-        release(df);
+        let name: Vec<u16> = format!("{}\0", family).encode_utf16().collect();
+        // DIP → 96dpi 像素；ANTIALIASED_QUALITY=4 输出灰度边缘，可供预乘 alpha 使用
+        let hf = CreateFontW((size * 4.0 / 3.0) as i32, 0, 0, 0, 400, 0, 0, 0,
+                             1, 0, 0, 4, 0, name.as_ptr());
+        if hf.is_null() { return None; }
 
         let hdc = CreateCompatibleDC(null_mut());
         let mut bi: BITMAPINFO = zeroed();
@@ -1486,49 +1298,39 @@ impl GlyphRaster {
         let mut bits: *mut c_void = null_mut();
         let hbm = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
         if hbm.is_null() || bits.is_null() {
-            DeleteDC(hdc); release(rt); release(tf); return None;
+            DeleteObject(hf as *mut c_void); DeleteDC(hdc); DeleteObject(hbm); return None;
         }
         SelectObject(hdc, hbm);
-        let rc = RECT { left: 0, top: 0, right: cw as i32, bottom: ch as i32 };
-        let rv = vtbl::<ID2D1RenderTargetV>(rt);
-        (vtbl::<ID2D1DCRenderTargetV>(rt).bind_dc)(rt, hdc, &rc);
-        (rv.set_text_antialias_mode)(rt, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        Some(Self { tf, rt, hdc, hbm, bits, cw, ch })
+        SelectObject(hdc, hf as *mut c_void);
+        SetBkMode(hdc, 1);
+        SetTextColor(hdc, 0x00FFFFFF);
+        Some(Self { hdc, hbm, hf: hf as HBITMAP, bits, cw, ch })
     }
 
     unsafe fn render_inner(&self, ch: &str, color: [u8; 3], shadow: Option<[u8; 3]>) -> Option<EmojiSprite> {
         let (cw, ch_px) = (self.cw, self.ch);
-        let rv = vtbl::<ID2D1RenderTargetV>(self.rt);
-        let boxf = D2D1_RECT_F { left: 0.0, top: 0.0, right: cw as f32, bottom: ch_px as f32 };
         let text: Vec<u16> = ch.encode_utf16().collect();
-        let c = D2D1_COLOR_F { r: color[0] as f32 / 255.0, g: color[1] as f32 / 255.0,
-                               b: color[2] as f32 / 255.0, a: 1.0 };
-        let mut brush = null_mut();
-        (rv.create_solid_color_brush)(self.rt, &c, null_mut(), &mut brush);
-        let mut sbrush = null_mut();
-        if let Some(sc) = shadow {
-            let sc = D2D1_COLOR_F { r: sc[0] as f32 / 255.0, g: sc[1] as f32 / 255.0,
-                                    b: sc[2] as f32 / 255.0, a: 0.75 };
-            (rv.create_solid_color_brush)(self.rt, &sc, null_mut(), &mut sbrush);
-        }
-        (rv.begin_draw)(self.rt);
-        (rv.clear)(self.rt, &D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 });
-        if !sbrush.is_null() {
-            let sh = D2D1_RECT_F { left: 1.2, top: 1.2, right: cw as f32, bottom: ch_px as f32 };
-            (rv.draw_text)(self.rt, text.as_ptr(), text.len() as u32, self.tf, &sh, sbrush,
-                           D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
-        }
-        (rv.draw_text)(self.rt, text.as_ptr(), text.len() as u32, self.tf, &boxf, brush,
-                       D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
-        (rv.end_draw)(self.rt, null_mut(), null_mut());
-        if !brush.is_null() { release(brush); }
-        if !sbrush.is_null() { release(sbrush); }
+        let data = std::slice::from_raw_parts_mut(self.bits as *mut u8, cw * ch_px * 4);
+        let off = if shadow.is_some() { 1 } else { 0 };
+        data.fill(0);
+        ExtTextOutW(self.hdc, off, off, 0, null(), text.as_ptr(), text.len() as u32, null());
+        let mut mask: Vec<u8> = (0..cw * ch_px).map(|i| data[i * 4]).collect();
+        let smask = if shadow.is_some() {
+            let sm = mask;
+            data.fill(0);
+            ExtTextOutW(self.hdc, 0, 0, 0, null(), text.as_ptr(), text.len() as u32, null());
+            mask = (0..cw * ch_px).map(|i| data[i * 4]).collect();
+            Some(sm)
+        } else { None };
 
-        let data = std::slice::from_raw_parts(self.bits as *const u8, cw * ch_px * 4);
+        let sc = shadow.unwrap_or([0; 3]);
         let mut x0 = cw; let mut y0 = ch_px; let mut x1 = 0usize; let mut y1 = 0usize;
         for y in 0..ch_px {
             for x in 0..cw {
-                if data[(y * cw + x) * 4 + 3] > 6 {
+                let i = y * cw + x;
+                let ta = mask[i] as u32;
+                let sa = smask.as_ref().map_or(0, |m| m[i] as u32 * 3 / 4);
+                if ta + sa > 6 {
                     if x < x0 { x0 = x; } if x > x1 { x1 = x; }
                     if y < y0 { y0 = y; } if y > y1 { y1 = y; }
                 }
@@ -1538,10 +1340,21 @@ impl GlyphRaster {
         let x0 = x0.saturating_sub(2); let y0 = y0.saturating_sub(2);
         let x1 = (x1 + 2).min(cw - 1); let y1 = (y1 + 2).min(ch_px - 1);
         let w = x1 - x0 + 1; let h = y1 - y0 + 1;
-        let mut cropped = Vec::with_capacity(w * h * 4);
+        let mut cropped = vec![0u8; w * h * 4];
         for y in y0..=y1 {
-            let row = &data[(y * cw + x0) * 4..(y * cw + x1 + 1) * 4];
-            cropped.extend_from_slice(row);
+            for x in x0..=x1 {
+                let i = y * cw + x;
+                let ta = mask[i] as u32;
+                let ia = 255 - ta;
+                let sa = smask.as_ref().map_or(0, |m| m[i] as u32 * 3 / 4);
+                let a = (ta + sa * ia / 255).min(255);
+                let o = ((y - y0) * w + (x - x0)) * 4;
+                for c in 0..3 {
+                    let sh = (sc[c] as u32) * sa / 255 * ia / 255;
+                    cropped[o + c] = ((color[c] as u32) * ta / 255 + sh).min(255) as u8;
+                }
+                cropped[o + 3] = a as u8;
+            }
         }
         Some(EmojiSprite { data: cropped, w, h })
     }
@@ -1553,11 +1366,7 @@ impl GlyphRaster {
 
 impl Drop for GlyphRaster {
     fn drop(&mut self) {
-        unsafe {
-            DeleteObject(self.hbm); DeleteDC(self.hdc);
-            if !self.rt.is_null() { release(self.rt); }
-            if !self.tf.is_null() { release(self.tf); }
-        }
+        unsafe { DeleteObject(self.hf as *mut c_void); DeleteObject(self.hbm); DeleteDC(self.hdc); }
     }
 }
 
@@ -1627,13 +1436,14 @@ unsafe fn font_char_pool(family: &str) -> Vec<String> {
     out
 }
 
-/// 按需栅格化 + 槽位缓存：启动只渲染 1 个图标，其余随用随画
+/// 彩色 emoji 走 DWrite 矢量分色层按尺寸档现渲，系统字体走纯 GDI 按需栅格化 + 槽位缓存
 struct GlyphCache {
     raster: Option<GlyphRaster>,
+    dwrite: Option<DwriteEmoji>,
+    em: f32,
     family: String,
     emoji_mode: bool,
     pool: Vec<String>,
-    remaining: Vec<String>,
     chars: Vec<Option<String>>,
     pending: VecDeque<(usize, String, [u8; 3])>,
     next: usize,
@@ -1642,17 +1452,34 @@ struct GlyphCache {
 
 impl GlyphCache {
     unsafe fn new() -> Self {
-        Self {
+        let mut c = Self {
             raster: None,
+            dwrite: DwriteEmoji::new(),
+            em: 0.0,
             family: "Segoe UI Emoji".to_string(),
             emoji_mode: true,
             pool: EMOJI_CHARS.iter().map(|s| s.to_string()).collect(),
-            remaining: EMOJI_CHARS[1..].iter().map(|s| s.to_string()).collect(),
             chars: vec![None; GLYPH_SLOTS], pending: VecDeque::new(),
             next: 0, rng: 0x9E37_79B9_7F4A_7C15,
-        }
+        };
+        c.load_emoji();
+        c
     }
-    /// 仅在有待栅格化字符时持有 D2D/DWrite；渲染完立即释放（每个彩色字形约 5.6MB 缓存）
+    unsafe fn load_emoji(&mut self) {
+        self.pending.clear();
+        self.chars = vec![None; GLYPH_SLOTS];
+        let Some(dw) = self.dwrite.as_ref() else { return; };
+        let em = emoji_em_size();
+        self.em = em;
+        for (i, ch) in EMOJI_CHARS.iter().enumerate() {
+            if i >= GLYPH_SLOTS { break; }
+            if let Some(sp) = dw.render(ch, em) {
+                sw_upload_sprite(i as u32, sp.w as i32, sp.h as i32, sp.data.as_ptr());
+                self.chars[i] = Some((*ch).to_string());
+            }
+        }
+        self.next = self.pool.len() % GLYPH_SLOTS;
+    }
     unsafe fn ensure_raster(&mut self) -> bool {
         if self.raster.is_none() {
             self.raster = GlyphRaster::new(128.0, &self.family);
@@ -1663,21 +1490,8 @@ impl GlyphCache {
         if self.pending.is_empty() { self.raster = None; }
     }
     unsafe fn render_tray(&mut self, ch: &str) -> Option<EmojiSprite> {
-        if !self.ensure_raster() { return None; }
-        let sp = self.raster.as_ref().and_then(|r| r.render(ch, [255, 255, 255]));
-        self.maybe_drop_raster();
-        sp
-    }
-    unsafe fn init_tray_sprite(&mut self, tray: Option<EmojiSprite>) {
-        // 启动只上传托盘 1 个字形，其余 35 个在空闲帧分摊，避免一次性占用 DWM 合成线程
-        fx_comp_upload_begin();
-        if let Some(sp) = &tray {
-            fx_comp_upload_sprite(0, sp.w as i32, sp.h as i32, sp.data.as_ptr());
-            self.chars[0] = Some("🔥".to_string());
-            self.next = 1;
-        }
-        fx_comp_upload_end();
-        self.enqueue(EMOJI_CHARS.len() - 1);
+        let s = GetSystemMetrics(SM_CXSMICON).min(GetSystemMetrics(SM_CYSMICON)).clamp(16, 32) as f32;
+        self.dwrite.as_ref()?.render(ch, s * 1.5)
     }
     fn rand(&mut self) -> u64 {
         self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
@@ -1689,21 +1503,15 @@ impl GlyphCache {
             if self.pending.len() >= 64 { break; }
             let idx = self.next;
             self.next = (self.next + 1) % GLYPH_SLOTS;
+            // 同批不重复字符，避免一次按键弹出相同的字
             let r = self.rand() as usize;
-            let ch = if self.emoji_mode && !self.remaining.is_empty() {
-                self.remaining.remove(r % self.remaining.len())
-            } else {
-                // 同批不重复字符，避免一次按键弹出相同的字
-                let mut ch = self.pool[r % self.pool.len()].clone();
-                for _ in 0..8 {
-                    if !self.pending.iter().any(|(_, c, _)| *c == ch) { break; }
-                    let k = self.rand() as usize;
-                    ch = self.pool[k % self.pool.len()].clone();
-                }
-                ch
-            };
-            let color = if self.emoji_mode { [255, 255, 255] }
-                else { PALETTE[(self.rand() as usize) % PALETTE.len()] };
+            let mut ch = self.pool[r % self.pool.len()].clone();
+            for _ in 0..8 {
+                if !self.pending.iter().any(|(_, c, _)| *c == ch) { break; }
+                let k = self.rand() as usize;
+                ch = self.pool[k % self.pool.len()].clone();
+            }
+            let color = PALETTE[(self.rand() as usize) % PALETTE.len()];
             self.chars[idx] = None;
             self.pending.push_back((idx, ch, color));
         }
@@ -1725,7 +1533,7 @@ impl GlyphCache {
         while done < max {
             let Some((idx, ch, color)) = self.pending.pop_front() else { break; };
             if let Some(sp) = self.raster.as_ref().and_then(|r| r.render(&ch, color)) {
-                fx_comp_upload_sprite(idx as u32, sp.w as i32, sp.h as i32, sp.data.as_ptr());
+                sw_upload_sprite(idx as u32, sp.w as i32, sp.h as i32, sp.data.as_ptr());
                 self.chars[idx] = Some(ch);
                 done += 1;
             } else {
@@ -1735,30 +1543,31 @@ impl GlyphCache {
         self.maybe_drop_raster();
     }
     unsafe fn tick(&mut self, max: usize) {
+        if self.emoji_mode {
+            if self.dwrite.is_some() && emoji_em_size() != self.em { self.load_emoji(); }
+            return;
+        }
         if self.pending.is_empty() { return; }
-        fx_comp_upload_begin();
         self.tick_inner(max);
-        fx_comp_upload_end();
     }
     unsafe fn set_font_level(&mut self, lv: u32) {
         let family = if lv == 0 { None } else {
             system_font_names().get((lv - 1) as usize).cloned()
         };
         self.raster = None;
-        self.family = family.clone().unwrap_or_else(|| "Segoe UI Emoji".to_string());
-        if !self.ensure_raster() { return; }
-        self.emoji_mode = family.is_none();
-        self.pool = if let Some(name) = &family {
-            font_char_pool(name)
-        } else {
-            EMOJI_CHARS.iter().map(|s| s.to_string()).collect()
-        };
+        self.emoji_mode = family.as_deref().map_or(true, |f| f.to_lowercase().contains("emoji"));
+        if self.emoji_mode {
+            self.family = "Segoe UI Emoji".to_string();
+            self.pool = EMOJI_CHARS.iter().map(|s| s.to_string()).collect();
+            self.load_emoji();
+            return;
+        }
+        let name = family.unwrap();
+        self.family = name.clone();
+        self.pool = font_char_pool(&name);
         self.chars = vec![None; GLYPH_SLOTS];
         self.pending.clear();
         self.next = 0;
-        self.remaining = if self.emoji_mode {
-            EMOJI_CHARS[1..].iter().map(|s| s.to_string()).collect()
-        } else { vec![] };
         self.enqueue(6);
         self.tick_inner(6);
         self.maybe_drop_raster();
@@ -1777,33 +1586,48 @@ impl TrayIcon {
 
 unsafe fn make_tray_icon(sp: &EmojiSprite, paused: bool) -> Option<TrayIcon> {
     if sp.w == 0 || sp.h == 0 { return None; }
-    const S: i32 = 32;
+    // 直接按系统托盘小图标尺寸生成，避免 32px 图标被系统二次缩放导致发糊
+    let s = GetSystemMetrics(SM_CXSMICON).min(GetSystemMetrics(SM_CYSMICON)).clamp(16, 32);
     let hdc = CreateCompatibleDC(null_mut());
     let mut bi: BITMAPINFO = zeroed();
     bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-    bi.bmiHeader.biWidth = S; bi.bmiHeader.biHeight = S;
+    bi.bmiHeader.biWidth = s; bi.bmiHeader.biHeight = s;
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
     let mut cb_bits: *mut c_void = null_mut();
     let hbm_color = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &mut cb_bits, null_mut(), 0);
     if hbm_color.is_null() || cb_bits.is_null() { DeleteDC(hdc); return None; }
-    let dst = std::slice::from_raw_parts_mut(cb_bits as *mut u8, (S as usize) * (S as usize) * 4);
+    let dst = std::slice::from_raw_parts_mut(cb_bits as *mut u8, (s as usize) * (s as usize) * 4);
     std::ptr::write_bytes(dst.as_mut_ptr(), 0, dst.len());
-    let scale = ((S - 4) as f32 / sp.w as f32).min((S - 4) as f32 / sp.h as f32);
-    let dw = sp.w as f32 * scale; let dh = sp.h as f32 * scale;
-    let ox = (S as f32 - dw) * 0.5; let oy = (S as f32 - dh) * 0.5;
-    for y in 0..dh as i32 {
-        for x in 0..dw as i32 {
-            let sx = (x as f32 / scale) as usize;
-            let sy = (y as f32 / scale) as usize;
-            if sx >= sp.w || sy >= sp.h { continue; }
-            let si = (sy * sp.w + sx) * 4;
-            let dy = S - 1 - (y + oy as i32);
-            let di = ((dy * S + x + ox as i32) * 4) as usize;
-            if dy >= 0 && di + 3 < dst.len() {
-                dst[di] = sp.data[si]; dst[di + 1] = sp.data[si + 1];
-                dst[di + 2] = sp.data[si + 2]; dst[di + 3] = sp.data[si + 3];
+    // 等比例面积平均降采样：保留字形宽高比（避免拉宽），加权覆盖消除锯齿
+    let pad = if s <= 20 { 1.0 } else { 2.0 };
+    let avail = s as f32 - 2.0 * pad;
+    let scale = (avail / sp.w as f32).min(avail / sp.h as f32);
+    let ox = (s as f32 - sp.w as f32 * scale) * 0.5;
+    let oy = (s as f32 - sp.h as f32 * scale) * 0.5;
+    for dy in 0..s as usize {
+        let sy0 = ((dy as f32 + 0.5 - oy) / scale).max(0.0);
+        let sy1 = ((dy as f32 + 1.5 - oy) / scale).min(sp.h as f32);
+        if sy1 <= sy0 { continue; }
+        for dx in 0..s as usize {
+            let sx0 = ((dx as f32 + 0.5 - ox) / scale).max(0.0);
+            let sx1 = ((dx as f32 + 1.5 - ox) / scale).min(sp.w as f32);
+            if sx1 <= sx0 { continue; }
+            let mut acc = [0.0f32; 4];
+            let mut wt = 0.0f32;
+            for sy in sy0 as usize..(sy1 as usize).min(sp.h) {
+                let wy = ((sy as f32 + 1.0).min(sy1) - sy as f32).max(0.0);
+                for sx in sx0 as usize..(sx1 as usize).min(sp.w) {
+                    let wx = ((sx as f32 + 1.0).min(sx1) - sx as f32).max(0.0);
+                    let w = wx * wy;
+                    let si = (sy * sp.w + sx) * 4;
+                    for c in 0..4 { acc[c] += sp.data[si + c] as f32 * w; }
+                    wt += w;
+                }
             }
+            if wt <= 0.0 { continue; }
+            let o = ((s as usize - 1 - dy) * s as usize + dx) * 4;
+            for c in 0..4 { dst[o + c] = (acc[c] / wt).round() as u8; }
         }
     }
     if paused {
@@ -1817,22 +1641,23 @@ unsafe fn make_tray_icon(sp: &EmojiSprite, paused: bool) -> Option<TrayIcon> {
             dst[i + 3] = (a as f32 * 0.8) as u8;
         }
         let blend = |dst: &mut [u8], x: i32, y: i32, b: u8, g: u8, r: u8, a: u8| {
-            if x < 0 || y < 0 || x >= S || y >= S { return; }
-            let i = ((y * S + x) * 4) as usize;
+            if x < 0 || y < 0 || x >= s || y >= s { return; }
+            let i = ((y * s + x) * 4) as usize;
             let af = a as f32 / 255.0; let ia = 1.0 - af;
             dst[i] = (b as f32 * af + dst[i] as f32 * ia) as u8;
             dst[i + 1] = (g as f32 * af + dst[i + 1] as f32 * ia) as u8;
             dst[i + 2] = (r as f32 * af + dst[i + 2] as f32 * ia) as u8;
             dst[i + 3] = (a as f32 + dst[i + 3] as f32 * ia) as u8;
         };
-        for y in 17..31 {
-            for x in 17..31 {
+        let p = |v: i32| (v * s) / 32;
+        for y in p(17)..p(31) {
+            for x in p(17)..p(31) {
                 blend(dst, x, y, 35, 35, 35, 225);
             }
         }
-        for y in 20..28 {
-            for x in 20..23 { blend(dst, x, y, 240, 240, 240, 255); }
-            for x in 25..28 { blend(dst, x, y, 240, 240, 240, 255); }
+        for y in p(20)..p(28) {
+            for x in p(20)..p(23) { blend(dst, x, y, 240, 240, 240, 255); }
+            for x in p(25)..p(28) { blend(dst, x, y, 240, 240, 240, 255); }
         }
     }
     bi.bmiHeader.biBitCount = 1;
@@ -1840,7 +1665,7 @@ unsafe fn make_tray_icon(sp: &EmojiSprite, paused: bool) -> Option<TrayIcon> {
     let hbm_mask = CreateDIBSection(hdc, &bi, DIB_RGB_COLORS, &mut mb_bits, null_mut(), 0);
     DeleteDC(hdc);
     if hbm_mask.is_null() { DeleteObject(hbm_color); return None; }
-    let mlen = (((S + 31) / 32) * 4 * S) as usize;
+    let mlen = (((s + 31) / 32) * 4 * s) as usize;
     if !mb_bits.is_null() { std::ptr::write_bytes(mb_bits as *mut u8, 0, mlen); }
     let ii = ICONINFO { fIcon: 1, xHotspot: 0, yHotspot: 0, hbmMask: hbm_mask, hbmColor: hbm_color };
     let hicon = CreateIconIndirect(&ii);
@@ -1848,24 +1673,28 @@ unsafe fn make_tray_icon(sp: &EmojiSprite, paused: bool) -> Option<TrayIcon> {
     Some(TrayIcon { hicon, hbm_color, hbm_mask })
 }
 
+/// 托盘悬停提示：首行版本，次行 emoji + 启用/暂停状态
+fn tray_tip(on: bool) -> Vec<u16> {
+    format!("打字特效 {}\n{}\0", APP_VERSION, if on { "✅ 已启用" } else { "⏸️ 已暂停" })
+        .encode_utf16().collect()
+}
+
 unsafe fn set_tray_state(nid: &mut NOTIFYICONDATAW, on: bool, icons: (*mut c_void, *mut c_void)) {
     nid.hIcon = if on { icons.0 } else { icons.1 };
-    let tip: Vec<u16> = if on {
-        "打字特效 · 已启用\0"
-    } else {
-        "打字特效 · 已暂停\0"
-    }.encode_utf16().collect();
+    let tip = tray_tip(on);
     for (d, s) in nid.szTip.iter_mut().zip(tip.iter()) { *d = *s; }
     Shell_NotifyIconW(NIM_MODIFY, nid);
 }
 
-/// 连击里程碑：只切换托盘图标与悬停提示，不发系统通知
+/// 连击里程碑：切换托盘图标、悬停提示并弹系统通知
 unsafe fn show_milestone(nid: &mut NOTIFYICONDATAW, ms_icons: &[Option<TrayIcon>; 3], combo: u32) {
     let idx = if combo >= COMBO_CAP { 2 } else if combo >= LV2 { 1 } else { 0 };
     let Some(ic) = &ms_icons[idx] else { return; };
     nid.hIcon = ic.hicon;
     let emoji = ["✨", "🔥", "🏆"][idx];
-    let tip: Vec<u16> = format!("打字特效 · 连击 {} {}\0", combo, emoji).encode_utf16().collect();
+    toast::show(emoji);
+    let tip: Vec<u16> = format!("打字特效 {}\n连击 {} {}\0", APP_VERSION, combo, emoji)
+        .encode_utf16().collect();
     for (d, s) in nid.szTip.iter_mut().zip(tip.iter()) { *d = *s; }
     Shell_NotifyIconW(NIM_MODIFY, nid);
 }
@@ -1880,7 +1709,7 @@ struct Particle {
     x: f32, y: f32, px: f32, py: f32,
     vx: f32, vy: f32,
     life: f32, decay: f32, size: f32, angle: f32, spin: f32,
-    emoji: usize, trail: [u8; 3],
+    emoji: usize, trail: [u8; 3], rays: bool,
     pile: Option<PileMeta>,
 }
 struct Wave { bx: f32, by: f32, r: f32, vr: f32, life: f32, color: [u8; 3] }
@@ -1912,7 +1741,7 @@ const CURSE_COLORS: [[u8; 3]; 6] = [
 
 /// 打地鼠/对线模式的自定义文字纹理缓存，占用 120..211 独立槽段，不与 emoji 池冲突
 const TEXT_SLOT_BASE: u32 = 120;
-const TEXT_SLOTS: u32 = 90;
+const TEXT_SLOTS: u32 = 24;
 const HAMMER_SLOT: u32 = TEXT_SLOT_BASE + TEXT_SLOTS;
 const MOLE_SLOT: u32 = HAMMER_SLOT + 1;
 struct TextSprites {
@@ -1924,34 +1753,21 @@ struct TextSprites {
     map: std::collections::HashMap<String, u32>,
     next: u32,
 }
-/// LZNT1 解压精灵数据（省约 40% 二进制体积，仅首次用到时解压一次）
-fn lznt1_decompress(src: &[u8], expected: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(expected);
-    let mut i = 0;
-    while i + 2 <= src.len() {
-        let hdr = u16::from_le_bytes([src[i], src[i + 1]]) as usize;
-        i += 2;
-        let end = (i + (hdr & 0xFFF) + 1 - 2).min(src.len());
-        while i < end {
-            let flag = src[i]; i += 1;
-            for b in 0..8 {
-                if i >= end { break; }
-                if flag & (1 << b) != 0 {
-                    if i + 2 > end { return out; }
-                    let t = u16::from_le_bytes([src[i], src[i + 1]]) as usize;
-                    i += 2;
-                    let len = ((t >> 12) & 0xF) + 3;
-                    let off = (t & 0xFFF) + 1;
-                    if off > out.len() { return out; }
-                    for _ in 0..len {
-                        let v = out[out.len() - off];
-                        out.push(v);
-                    }
-                } else {
-                    out.push(src[i]); i += 1;
-                }
-            }
-        }
+/// XPRESS 解压通道分离数据并交织回预乘 BGRA（仅首次用到时解压一次）
+fn decompress_bgra(src: &[u8], px: usize) -> Vec<u8> {
+    extern "system" {
+        fn RtlDecompressBuffer(fmt: u16, out: *mut u8, out_len: u32,
+                               inp: *const u8, inp_len: u32, used: *mut u32) -> i32;
+    }
+    let n = px * 4;
+    let mut planes = vec![0u8; n + 4096];
+    let mut used = 0u32;
+    let hr = unsafe { RtlDecompressBuffer(0x0103, planes.as_mut_ptr(), planes.len() as u32,
+                                          src.as_ptr(), src.len() as u32, &mut used) };
+    if hr != 0 || used as usize != n { return vec![0u8; n]; }
+    let mut out = vec![0u8; n];
+    for c in 0..4 {
+        for i in 0..px { out[i * 4 + c] = planes[c * px + i]; }
     }
     out
 }
@@ -1963,21 +1779,19 @@ impl TextSprites {
                map: std::collections::HashMap::new(), next: 0 }
     }
     unsafe fn upload_ref(&mut self, slot: u32, w: i32, h: i32, bgra: &[u8]) -> u32 {
-        fx_comp_upload_begin();
-        fx_comp_upload_sprite(slot, w, h, bgra.as_ptr());
-        fx_comp_upload_end();
+        sw_upload_sprite(slot, w, h, bgra.as_ptr());
         slot
     }
     unsafe fn hammer_slot(&mut self) -> u32 {
         if self.hammer.is_none() {
-            let raw = lznt1_decompress(HAMMER_BGRA, HAMMER_RAW_LEN);
+            let raw = decompress_bgra(HAMMER_BGRA, HAMMER_RAW_LEN / 4);
             self.hammer = Some(self.upload_ref(HAMMER_SLOT, HAMMER_W, HAMMER_H, &raw));
         }
         HAMMER_SLOT
     }
     unsafe fn mole_slot(&mut self) -> u32 {
         if self.mole.is_none() {
-            let raw = lznt1_decompress(MOLE_BGRA, MOLE_RAW_LEN);
+            let raw = decompress_bgra(MOLE_BGRA, MOLE_RAW_LEN / 4);
             self.mole = Some(self.upload_ref(MOLE_SLOT, MOLE_W, MOLE_H, &raw));
         }
         MOLE_SLOT
@@ -2002,9 +1816,7 @@ impl TextSprites {
         };
         let slot = TEXT_SLOT_BASE + self.next % TEXT_SLOTS;
         self.next += 1;
-        fx_comp_upload_begin();
-        fx_comp_upload_sprite(slot, sp.w as i32, sp.h as i32, sp.data.as_ptr());
-        fx_comp_upload_end();
+        sw_upload_sprite(slot, sp.w as i32, sp.h as i32, sp.data.as_ptr());
         self.map.insert(key, slot);
         Some(slot)
     }
@@ -2029,7 +1841,8 @@ struct FxState {
     desk: Desktop,
     rng: u64,
     clean: bool,
-    dirty: Option<(i32, i32, i32, i32)>, // 上一帧在画布坐标内的绘制范围
+    preview: Option<(MenuPreview, f32, f32, Instant)>, // 菜单悬停循环预览
+    spotlight: Option<(Instant, f32, f32)>,            // 标徽位置聚光灯提示
 }
 
 impl FxState {
@@ -2043,7 +1856,8 @@ impl FxState {
             moles: Vec::new(), taunts: Vec::new(),
             origin: (-100000.0, -100000.0), win: (desk.x, desk.y), desk,
             rng: 0x9E37_79B9_7F4A_7C15,
-            clean: true, dirty: None,
+            clean: true,
+            preview: None, spotlight: None,
         }
     }
     fn drop_particle(&mut self, idx: usize) { self.particles.remove(idx); }
@@ -2064,41 +1878,45 @@ impl FxState {
         (p.x as f32, p.y as f32)
     }
 
-    /// 鼠标点击反馈：1=四射（光丝向四周飞溅），2=光圈（PowerToys 式柔光盘 + 涟漪）
-    fn on_mouse(&mut self, x: f32, y: f32, right: bool) {
+    /// 鼠标点击反馈：btn 0=左 1=右 2=中；1=四射（光丝向四周飞溅），2=光圈（PowerToys 式柔光盘 + 涟漪）
+    fn on_mouse(&mut self, x: f32, y: f32, btn: u32) {
         self.clean = false;
-        let col = mouse_palette(right);
+        let col = mouse_palette(btn);
         if MOUSE_FX.load(Ordering::Relaxed) == 1 {
-            let n = 16;
+            let n = if btn == 2 { 24 } else { 20 };
             for k in 0..n {
                 let a = k as f32 * std::f32::consts::TAU / n as f32
-                      + (self.f01() - 0.5) * 0.30;
-                let d = 8.0 + self.f01() * 14.0;
-                let decay = 0.018 + self.f01() * 0.010;
-                let size = 2.4 + self.f01() * 2.4;
+                      + (self.f01() - 0.5) * 0.18;
+                let d = 7.0 + self.f01() * 5.0;
+                let decay = 0.016 + self.f01() * 0.008;
                 self.particles.push(Particle {
                     bx: x, by: y, x: 0.0, y: 0.0, px: 0.0, py: 0.0,
                     vx: a.cos() * d, vy: a.sin() * d,
-                    life: 1.0, decay, size, angle: 0.0, spin: 0.0,
-                    emoji: usize::MAX, trail: col, pile: None,
+                    life: 1.0, decay, size: 0.0, angle: 0.0, spin: 0.0,
+                    emoji: usize::MAX, trail: col, rays: true, pile: None,
                 });
             }
-            while self.particles.len() > cap_total() { self.drop_particle(0); }
+            while self.particles.len() > cap_total() {
+                let idx = self.particles.iter().position(|p| p.rays)
+                    .unwrap_or_else(|| self.particles.iter().position(|p| p.pile.is_none()).unwrap_or(0));
+                self.drop_particle(idx);
+            }
             self.sparks.push(Spark { bx: x, by: y, life: 0.65,
                 color: [255, 255, 255], rad: 10.0, mouse: false });
             self.waves.push(Wave { bx: x, by: y, r: 5.0,
-                vr: 2.6, life: 0.75, color: col });
+                vr: if btn == 2 { 3.4 } else { 2.6 }, life: 0.75, color: col });
         } else {
+            let rad = match btn { 1 => 62.0, 2 => 72.0, _ => 52.0 };
             self.sparks.push(Spark { bx: x, by: y, life: 0.9, color: col,
-                rad: if right { 62.0 } else { 52.0 }, mouse: true });
+                rad, mouse: true });
         }
         if self.sparks.len() > 6 { self.sparks.remove(0); }
         if self.waves.len() > 6 { self.waves.remove(0); }
     }
 
-    fn on_key(&mut self, ev: &KeyEvt, cache: &mut GlyphCache) {
+    fn on_key(&mut self, ev: &KeyEvt, cache: &mut GlyphCache, at: Option<(f32, f32)>) {
         self.clean = false;
-        let (tx, ty) = self.target_origin();
+        let (tx, ty) = at.unwrap_or_else(|| self.target_origin());
         // 首次或跨屏大跳跃时直接就位，否则平滑跟随
         if self.origin.0 < -500.0 || (tx - self.origin.0).abs() > 240.0
             || (ty - self.origin.1).abs() > 240.0 {
@@ -2149,7 +1967,7 @@ impl FxState {
             return;
         } else if mode == 2 {
             // 对线：手绘涂鸦符号（# ! ? * § ※）沿圆周均匀向四周炸散，不聚团、不弹文字/emoji
-            let n = if self.combo >= 16 { 3 } else { 2 };
+            let n = if self.combo >= LV1 { 3 } else { 2 };
             let base_a = self.f01() * std::f32::consts::TAU;
             for k in 0..n {
                 let ch = CURSE_MARKS[(self.rand() as usize) % CURSE_MARKS.len()];
@@ -2196,33 +2014,45 @@ impl FxState {
                 let d = 14.0 + self.f01() * 26.0;
                 vx = a.cos() * d;
                 vy = a.sin() * d - 18.0;
-                decay = 0.0045 + self.f01() * 0.003;
-                Some(PileMeta { hold: 55.0 + self.f01() * 45.0, touched: false })
+                decay = 0.0010 + self.f01() * 0.0008;
+                Some(PileMeta { hold: 25.0 + self.f01() * 25.0, touched: false })
             } else if is_emoji {
                 // 非堆叠：向四周匀速散去，不受重力，出屏即消失
                 let d = 13.0 + self.f01() * 12.0;
                 vx = a.cos() * d;
                 vy = a.sin() * d;
-                decay = 0.005 + self.f01() * 0.003;
+                decay = 0.0018 + self.f01() * 0.0012;
                 None
             } else {
                 let d = 10.0 + self.f01() * 34.0;
                 vx = a.cos() * d;
                 vy = a.sin() * d;
-                decay = 0.022 + self.f01() * 0.014;
+                decay = 0.014 + self.f01() * 0.008;
                 None
             };
             self.particles.push(Particle {
                 bx: ox, by: oy, x: 0.0, y: 0.0, px: 0.0, py: 0.0,
                 vx, vy, life: 1.0, decay, size, angle, spin,
-                emoji: if is_emoji { ei } else { usize::MAX }, trail, pile,
+                emoji: if is_emoji { ei } else { usize::MAX }, trail, rays: false,
+                pile,
             });
         }
         let cap = cap_total();
-        while self.particles.len() > cap { self.drop_particle(0); }
+        // 超限时优先淘汰非堆叠火花，保住仍在下落中的堆叠 emoji
+        if self.particles.len() > cap {
+            let mut over = self.particles.len() - cap;
+            for i in (0..self.particles.len()).rev() {
+                if over == 0 { break; }
+                if self.particles[i].pile.is_none() {
+                    self.particles.swap_remove(i);
+                    over -= 1;
+                }
+            }
+            while self.particles.len() > cap { self.drop_particle(0); }
+        }
         if pile_on {
             // 堆叠 emoji 单独设上限（泡泡堆积不致无限增高）
-            let pile_cap = cap * 7 / 10;
+            let pile_cap = cap * 9 / 10;
             let mut n = 0;
             for i in (0..self.particles.len()).rev() {
                 if self.particles[i].pile.is_some() {
@@ -2232,9 +2062,152 @@ impl FxState {
             }
         }
     }
-}
 
-/// 键速标徽固定位置：主屏左下、贴任务栏上沿（ABE_TOP=1, ABE_BOTTOM=3）
+    // ---------- 菜单悬停预览原语（仅渲染，不改动真实设置） ----------
+    fn add_emoji_burst(&mut self, x: f32, y: f32, n: usize, size: f32,
+                       cache: &mut GlyphCache, pile: bool) {
+        if !cache.emoji_mode { cache.enqueue(n); }
+        let picks = cache.picks(n);
+        let cols = trail_palette(false);
+        for k in 0..n {
+            let a = self.f01() * std::f32::consts::TAU;
+            let d = 14.0 + self.f01() * 20.0;
+            let decay = 0.006 + self.f01() * 0.003;
+            let sz = size * (0.85 + self.f01() * 0.3);
+            let angle = (self.f01() - 0.5) * 0.5;
+            let spin = (self.f01() - 0.5) * 0.035;
+            let pile_meta = if pile { Some(PileMeta { hold: 55.0, touched: false }) } else { None };
+            self.particles.push(Particle {
+                bx: x, by: y, x: 0.0, y: 0.0, px: 0.0, py: 0.0,
+                vx: a.cos() * d, vy: a.sin() * d - if pile { 18.0 } else { 0.0 },
+                life: 1.0, decay, size: sz,
+                angle, spin,
+                emoji: picks.get(k).copied().unwrap_or(0), trail: cols[k % 6],
+                rays: false, pile: pile_meta,
+            });
+        }
+    }
+
+    fn add_rays(&mut self, x: f32, y: f32, n: usize, col: [u8; 3]) {
+        for k in 0..n {
+            let a = k as f32 * std::f32::consts::TAU / n as f32 + (self.f01() - 0.5) * 0.18;
+            let d = 7.0 + self.f01() * 5.0;
+            let decay = 0.016 + self.f01() * 0.008;
+            self.particles.push(Particle {
+                bx: x, by: y, x: 0.0, y: 0.0, px: 0.0, py: 0.0,
+                vx: a.cos() * d, vy: a.sin() * d,
+                life: 1.0, decay, size: 0.0,
+                angle: 0.0, spin: 0.0, emoji: usize::MAX, trail: col,
+                rays: true, pile: None,
+            });
+        }
+    }
+
+    /// 切换悬停预览；None 停止循环，仅对能直观展示效果的选项响应
+    fn set_preview(&mut self, pv: MenuPreview, x: f32, y: f32,
+                   cache: &mut GlyphCache, audio: &mpsc::Sender<u32>) {
+        if pv == MenuPreview::None {
+            if !sound_on() { let _ = audio.send(AUDIO_PAUSE); }
+            self.preview = None;
+            return;
+        }
+        let loopable = matches!(pv, MenuPreview::Halo | MenuPreview::Mole | MenuPreview::Versus
+            | MenuPreview::MouseRays | MenuPreview::MouseRing | MenuPreview::Size(_)
+            | MenuPreview::Sound(_));
+        self.preview = if loopable { Some((pv, x, y, Instant::now())) } else { None };
+        self.preview_once(pv, x, y, cache, audio);
+    }
+
+    /// 菜单打开期间每帧调用，循环播放当前高亮项的动画或声效
+    fn tick_preview(&mut self, cache: &mut GlyphCache, audio: &mpsc::Sender<u32>) {
+        let Some((pv, x, y, last)) = self.preview else { return; };
+        let interval = if matches!(pv, MenuPreview::Sound(_)) {
+            Duration::from_millis(420)
+        } else {
+            Duration::from_millis(240)
+        };
+        if last.elapsed() < interval { return; }
+        self.preview = Some((pv, x, y, Instant::now()));
+        self.preview_once(pv, x, y, cache, audio);
+    }
+
+    /// 单次预览：模式/鼠标特效/大小循环播放，上限/堆叠一次给足，声效仅循环播放对应声音
+    fn preview_once(&mut self, pv: MenuPreview, x: f32, y: f32,
+                    cache: &mut GlyphCache, audio: &mpsc::Sender<u32>) {
+        let col = mouse_palette(0);
+        let scale = size_scale().max(0.75);
+        match pv {
+            MenuPreview::Halo => {
+                self.add_emoji_burst(x, y, 3, 32.0 * scale, cache, false);
+                self.add_rays(x, y, 6, col);
+                self.waves.push(Wave { bx: x, by: y, r: 5.0, vr: 3.6,
+                    life: 0.9, color: fx_palette(false, false, true) });
+            }
+            MenuPreview::Mole => {
+                self.moles.push(Mole { bx: x, by: y + 10.0, ch: "字".into(), life: 1.0 });
+                if self.moles.len() > 4 { self.moles.remove(0); }
+            }
+            MenuPreview::Versus => {
+                for k in 0..3 {
+                    let a = k as f32 * std::f32::consts::TAU / 3.0 + self.f01() * 0.6;
+                    let ch = CURSE_MARKS[(self.rand() as usize) % CURSE_MARKS.len()];
+                    let spin = (self.f01() - 0.5) * 1.4;
+                    self.taunts.push(Taunt {
+                        bx: x + a.cos() * 36.0, by: y + a.sin() * 36.0,
+                        ch, vx: a.cos() * 4.6, vy: a.sin() * 4.6 - 0.25,
+                        angle: a * 180.0 / std::f32::consts::PI,
+                        spin, life: 1.0, ci: k as u8,
+                    });
+                }
+                if self.taunts.len() > 12 {
+                    let over = self.taunts.len() - 12;
+                    self.taunts.drain(0..over);
+                }
+            }
+            MenuPreview::MouseRays => {
+                self.add_rays(x, y, 14, col);
+                self.sparks.push(Spark { bx: x, by: y, life: 0.65,
+                    color: [255, 255, 255], rad: 10.0, mouse: false });
+            }
+            MenuPreview::MouseRing => {
+                self.sparks.push(Spark { bx: x, by: y, life: 0.9, color: col,
+                    rad: 52.0, mouse: true });
+                self.waves.push(Wave { bx: x, by: y, r: 5.0, vr: 2.6, life: 0.75, color: col });
+            }
+            MenuPreview::Size(l) => {
+                let mul = SIZE_SCALES[l as usize];
+                let s = if mul == 0.0 { scale } else { mul };
+                let sz = 18.0 + 26.0 * s.min(2.2);
+                self.add_emoji_burst(x, y, 2, sz, cache, false);
+            }
+            MenuPreview::Cap(l) => {
+                let n = [8, 16, 28, 44, 64][l as usize];
+                self.add_rays(x, y, n, col);
+                self.sparks.push(Spark { bx: x, by: y, life: 0.7, color: col,
+                    rad: 24.0, mouse: false });
+            }
+            MenuPreview::Pile => {
+                let floor_y = (self.desk.y + self.desk.h) as f32;
+                let py = (y.min(floor_y - 180.0)).max(floor_y - 420.0);
+                self.add_emoji_burst(x, py, 20, 34.0 * scale, cache, true);
+            }
+            MenuPreview::Sound(l) => {
+                if l < 3 {
+                    // 当前设为「无声音」时，悬停试听也临时唤醒音频线程
+                    let _ = audio.send(AUDIO_RESUME);
+                    let _ = audio.send(AUDIO_PREVIEW_BASE + l);
+                }
+            }
+            MenuPreview::Demo => {
+                run_demo(self, cache, audio, Some((x, y)));
+            }
+            MenuPreview::None => {}
+        }
+        while self.particles.len() > cap_total() { self.drop_particle(0); }
+        if self.sparks.len() > 6 { self.sparks.remove(0); }
+        if self.waves.len() > 6 { self.waves.remove(0); }
+    }
+}
 unsafe fn badge_anchor(bw: f32, bh: f32) -> (f32, f32) {
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
@@ -2499,9 +2472,11 @@ unsafe fn sync_badge(state: &FxState, badge: &mut BadgeWindow) {
     }
 }
 
-fn render_frame(state: &mut FxState, badge: &mut BadgeWindow, sprites: &mut TextSprites) {
+/// 推进一帧物理并返回渲染项，同时同步标徽与顶层置顶
+fn render_frame(state: &mut FxState, badge: &mut BadgeWindow,
+                sprites: &mut TextSprites) -> Vec<FxItem> {
     let now = Instant::now();
-    let dt = (now.duration_since(state.last_frame).as_millis() as f32 / 16.0).clamp(0.5, 2.5);
+    let dt = (now.duration_since(state.last_frame).as_micros() as f32 / 16000.0).clamp(0.3, 3.0);
     state.last_frame = now;
     if now.duration_since(state.last).as_millis() > COMBO_WINDOW_MS as u128 {
         state.combo = 0; state.tier = 0;
@@ -2511,18 +2486,18 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow, sprites: &mut Text
         state.wpm_times.clear();
         state.cps = 0.0;
     }
+    if let Some((t, _, _)) = state.spotlight {
+        if t.elapsed() >= Duration::from_millis(1500) { state.spotlight = None; }
+    }
     let idle = state.particles.is_empty() && state.waves.is_empty()
         && state.sparks.is_empty() && state.moles.is_empty() && state.taunts.is_empty()
-        && state.tier == 0;
+        && state.tier == 0 && state.spotlight.is_none();
 
     if idle {
         unsafe { sync_badge(state, badge); }
-        if !state.clean {
-            unsafe { fx_comp_clear(); }
-            state.clean = true;
-            state.dirty = None;
-        }
-        return;
+        // 空帧由渲染器隐藏局部窗口，DWM 释放重定向表面
+        state.clean = true;
+        return Vec::new();
     }
 
     // 编辑模式同样持续推进粒子动画，避免停帧导致 emoji 冻结在屏幕上
@@ -2582,9 +2557,15 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow, sprites: &mut Text
                 else { p.life -= p.decay * dt; }
             }
         } else {
-            // 非堆叠：向四周散开，无重力；出屏即移除
+            // 非堆叠：向四周散开；四射光丝受重力坠落，不参与底部堆叠，出屏或淡出即移除
             p.x += p.vx * dt; p.y += p.vy * dt;
-            p.vx *= 0.996_f32.powf(dt); p.vy *= 0.996_f32.powf(dt);
+            if p.rays {
+                p.vy += 0.26 * dt;
+                p.vx *= 0.996_f32.powf(dt);
+                p.vy *= 0.999_f32.powf(dt);
+            } else {
+                p.vx *= 0.996_f32.powf(dt); p.vy *= 0.996_f32.powf(dt);
+            }
             p.angle += p.spin * dt;
             p.life -= p.decay * dt;
         }
@@ -2660,12 +2641,27 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow, sprites: &mut Text
     let sx = if amp > 0 { ((t * 47.0).sin() * amp as f32) as i32 } else { 0 };
     let sy = if amp > 0 { ((t * 61.0).cos() * amp as f32 * 0.7) as i32 } else { 0 };
     let (ox, oy) = (sx as f32, sy as f32);
-    state.win = (state.desk.x + sx, state.desk.y + sy);
+    state.win = (desk.x + sx, desk.y + sy);
 
-    let mut items: Vec<FxItem> = Vec::with_capacity(512);
+    let chaos = CHAOS_COLOR.load(Ordering::Relaxed);
+    let mut crng = state.rng;
+    let mut items: Vec<FxItem> = Vec::with_capacity(state.particles.len() + 128);
     let mut push = |kind: u32, x: f32, y: f32, x2: f32, y2: f32,
                     r: f32, w: f32, angle: f32, alpha: f32, color: [u8; 3], sprite: u32| {
-        let rgb = color[0] as u32 | ((color[1] as u32) << 8) | ((color[2] as u32) << 16);
+        let rgb = if chaos {
+            crng ^= crng << 13; crng ^= crng >> 7; crng ^= crng << 17;
+            if kind == 3 {
+                // 精灵的 color 位复用为 6 种通道错乱排列索引
+                (crng % 6) as u32
+            } else {
+                let c = CHAOS_PALETTE[(crng as usize) % CHAOS_PALETTE.len()];
+                c[0] as u32 | ((c[1] as u32) << 8) | ((c[2] as u32) << 16)
+            }
+        } else if kind == 3 {
+            0
+        } else {
+            color[0] as u32 | ((color[1] as u32) << 8) | ((color[2] as u32) << 16)
+        };
         items.push(FxItem {
             kind, x: x + ox, y: y + oy, x2: x2 + ox, y2: y2 + oy,
             r, w, angle, alpha, color: rgb, sprite,
@@ -2696,8 +2692,14 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow, sprites: &mut Text
         let x = p.bx + p.x; let y = p.by + p.y;
         let alpha = if p.life > 0.45 { 1.0 } else { (p.life / 0.45).min(1.0) };
         if p.emoji == usize::MAX {
-            push(2, x, y, x - p.vx * 0.83, y - p.vy * 0.83,
-                 0., 1.6, 0., alpha * 0.75, p.trail, 0);
+            if p.rays {
+                // 鼠标「四射」：长亮光丝向外放射，而非短点
+                push(2, x, y, x - p.vx * 3.6, y - p.vy * 3.6,
+                     0., 2.6, 0., alpha * 0.95, p.trail, 0);
+            } else {
+                push(2, x, y, x - p.vx * 0.83, y - p.vy * 0.83,
+                     0., 1.6, 0., alpha * 0.75, p.trail, 0);
+            }
         } else if p.emoji < GLYPH_SLOTS {
             push(3, x, y, 0., 0., p.size, 0.,
                  p.angle * 180.0 / std::f32::consts::PI, alpha, [255, 255, 255], p.emoji as u32);
@@ -2747,24 +2749,58 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow, sprites: &mut Text
         }
     }
 
+    // 键速标徽开启时：PowerToys 式聚光灯高亮标徽位置 1.5s
+    if let Some((t, sx, sy)) = state.spotlight {
+        let p = (t.elapsed().as_millis() as f32 / 1500.0).clamp(0.0, 1.0);
+        let fade = 1.0 - p;
+        let col = [255, 224, 90];
+        let r = 56.0 + p * 16.0;
+        push(0, sx, sy, 0., 0., r, 0., 0., 0.26 * fade, col, 0);
+        push(1, sx, sy, 0., 0., r, 3.0, 0., 0.90 * fade, col, 0);
+        for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            push(2, sx + dx * (r + 6.0), sy + dy * (r + 6.0),
+                 sx + dx * (r + 22.0), sy + dy * (r + 22.0),
+                 0., 2.2, 0., 0.85 * fade, col, 0);
+        }
+    }
+
+    state.rng = crng;
     unsafe { sync_badge(state, badge); }
-    unsafe { fx_comp_frame(items.as_ptr(), items.len() as i32); }
-    // 任务栏点击会抢占顶层，渲染后重新置顶，保证任务栏区域的点击光圈可见
-    let main = HW.load(Ordering::Relaxed) as HWND;
-    if !main.is_null() { unsafe { raise_topmost(main); } }
+    items
+}
+
+/// 演示当前真实特效：按键连击 + 鼠标点击 + 音效（菜单内悬停渲染到菜单外侧锚点）
+fn run_demo(state: &mut FxState, cache: &mut GlyphCache,
+            audio: &mpsc::Sender<u32>, at: Option<(f32, f32)>) {
+    let n = DEMO_SEQ.fetch_add(1, Ordering::Relaxed);
+    for k in 0..4 {
+        let vk = 0x41 + ((n + k) % 12) as u32;
+        state.on_key(&KeyEvt { vk }, cache, at);
+    }
+    if MOUSE_FX.load(Ordering::Relaxed) != 0 {
+        let (mx, my) = at.unwrap_or_else(|| {
+            let mut pt = POINT { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut pt) } != 0 { (pt.x as f32, pt.y as f32) }
+            else { (-100000.0, -100000.0) }
+        });
+        state.on_mouse(mx, my, (n % 3) as u32);
+    }
+    if sound_on() {
+        let _ = audio.send(((12u32 & 0xFFF) << 20) | 0x41);
+    }
 }
 
 unsafe fn process_message(
     msg: &MSG, state: &mut FxState, cache: &mut GlyphCache,
     audio_tx: &mpsc::Sender<u32>, nid: &mut NOTIFYICONDATAW,
     icons: (*mut c_void, *mut c_void), ms_icons: &[Option<TrayIcon>; 3],
-    tray_flash: &mut Option<Instant>, badge: &mut BadgeWindow,
+    tray_flash: &mut Option<Instant>, badge: &mut BadgeWindow, render: &mut SwRenderer,
 ) -> bool {
     match msg.message {
         WM_QUIT => return false,
         WM_APP_KEY => {
             if ACTIVE.load(Ordering::Relaxed) {
-                state.on_key(&KeyEvt { vk: msg.wParam as u32 }, cache);
+                state.on_key(&KeyEvt { vk: msg.wParam as u32 }, cache, None);
                 // 高 12 位带连击数，音频线程据此叠五声音阶泛音；打地鼠模式改播充气锤「叽」声
                 if sound_on() {
                     let ev = if MODE.load(Ordering::Relaxed) == 1 {
@@ -2790,29 +2826,47 @@ unsafe fn process_message(
         }
         WM_APP_MOUSE => {
             if ACTIVE.load(Ordering::Relaxed) && MOUSE_FX.load(Ordering::Relaxed) != 0 {
-                let x = (msg.wParam & 0xFFFF) as f32;
-                let y = msg.lParam as f32;
-                let right = ((msg.wParam >> 16) & 1) != 0;
-                state.on_mouse(x, y, right);
+                let btn = msg.wParam as u32;
+                let lp = msg.lParam as u32;
+                let x = (lp & 0xFFFF) as u16 as i16 as f32;
+                let y = ((lp >> 16) & 0xFFFF) as u16 as i16 as f32;
+                state.on_mouse(x, y, btn);
             }
         }
         WM_APP_WPM => {
             if !WPM_ON.load(Ordering::Relaxed) {
                 unsafe { badge.hide(); }
+            } else {
+                // 打开键速标徽时，在标徽位置闪一次 PowerToys 式聚光灯
+                let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                if GetWindowRect(badge.hwnd, &mut rc) != 0 {
+                    let cx = (rc.left + rc.right) as f32 * 0.5;
+                    let cy = (rc.top + rc.bottom) as f32 * 0.5;
+                    state.spotlight = Some((Instant::now(), cx, cy));
+                }
             }
         }
         WM_TIMER => {
-            unsafe { raise_topmost(msg.hwnd); badge.raise(); }
+            if !MENU_OPEN.load(Ordering::Relaxed) { raise_topmost(msg.hwnd); }
+            badge.raise();
             return true;
         }
         WM_APP_SOUND => {
             let _ = audio_tx.send(if sound_on() { AUDIO_RESUME } else { AUDIO_PAUSE });
         }
+        WM_APP_TEST_SOUND => {
+            if sound_on() {
+                let ev = ((12u32 & 0xFFF) << 20) | 0x41;
+                let _ = audio_tx.send(ev);
+            }
+        }
+        WM_APP_DEMO => { run_demo(state, cache, audio_tx, None); }
         WM_APP_TOGGLE => {
             let on = !ACTIVE.load(Ordering::Relaxed);
             ACTIVE.store(on, Ordering::Relaxed);
             *tray_flash = None;
             set_tray_state(nid, on, icons);
+            toast::show(if on { "✅" } else { "⏸️" });
             if on {
                 let _ = audio_tx.send(if sound_on() { AUDIO_RESUME } else { AUDIO_PAUSE });
             } else {
@@ -2823,9 +2877,8 @@ unsafe fn process_message(
                 state.wpm_times.clear();
                 state.wpm_last = None;
                 state.clean = true;
-                state.dirty = None;
                 let _ = audio_tx.send(AUDIO_PAUSE);
-                fx_comp_clear();
+                render.hide();
                 unsafe { badge.hide(); }
             }
         }
@@ -2837,9 +2890,11 @@ unsafe fn process_message(
             cache.set_font_level(FONT_LEVEL.load(Ordering::Relaxed));
             state.particles.clear();
             state.clear_pile();
-            fx_comp_clear();
+            render.hide();
         }
-        _ => { TranslateMessage(msg); DispatchMessageW(msg); }
+        _ => {
+            TranslateMessage(msg); DispatchMessageW(msg);
+        }
     }
     true
 }
@@ -2878,6 +2933,9 @@ unsafe fn close_previous_instances() {
     }
 }
 
+/// Toast 点击激活回调：不再打开设置窗口，右键托盘即可呼出菜单
+extern "C" fn on_toast_activated() {}
+
 fn main() {
     unsafe { close_previous_instances(); }
     let st = load_settings();
@@ -2891,8 +2949,9 @@ fn main() {
     WPM_ON.store(st.wpm, Ordering::Relaxed);
     MOUSE_FX.store(st.mouse_fx, Ordering::Relaxed);
     FEEL.store(st.feel, Ordering::Relaxed);
-    unsafe { CoInitializeEx(null_mut(), 0); apply_menu_theme(is_dark()); }
-    let _ = system_font_names(); // 预热字体列表，托盘菜单首次打开即可秒显
+    CHAOS_COLOR.store(st.chaos, Ordering::Relaxed);
+    unsafe { CoInitializeEx(null_mut(), 0); apply_window_theme(is_dark()); toast::init(on_toast_activated); }
+    let _ = system_font_names(); // 预热字体列表，托盘右键菜单首次展开即可秒显
 
     unsafe {
         // PerMonitorV2：消除高 DPI 下的系统位图拉伸模糊
@@ -2905,7 +2964,10 @@ fn main() {
             h: GetSystemMetrics(SM_CYVIRTUALSCREEN),
         };
         DESK_H.store(desk.h, Ordering::Relaxed);
-        let (bw, bh) = (desk.w as usize, desk.h as usize);
+        DESK_X.store(desk.x, Ordering::Relaxed);
+        DESK_Y.store(desk.y, Ordering::Relaxed);
+        DESK_W.store(desk.w, Ordering::Relaxed);
+        DESK_H.store(desk.h, Ordering::Relaxed);
 
         let cls: Vec<u16> = "TypingFxDemo\0".encode_utf16().collect();
         let hinst = GetModuleHandleW(null());
@@ -2916,27 +2978,20 @@ fn main() {
         wc.lpszClassName = cls.as_ptr();
         RegisterClassW(&wc);
 
-        // 不可用 WS_EX_NOREDIRECTIONBITMAP：加了会被 DWM 排在任务栏下方，任务栏上的点击光圈不可见
+        // 局部透明覆盖层：每帧收缩到活跃粒子包围盒，idle 时 SW_HIDE 释放重定向表面
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE
                 | WS_EX_TOOLWINDOW,
             cls.as_ptr(), null(), WS_POPUP, desk.x, desk.y,
-            bw as i32, bh as i32, null_mut(), null_mut(), hinst, null_mut(),
+            1, 1, null_mut(), null_mut(), hinst, null_mut(),
         );
         if hwnd.is_null() { return; }
         HW.store(hwnd as usize, Ordering::Relaxed);
-        // 与 PowerToys Mouse Highlighter 一致：+1/-2px 避让任务栏透明 glitch
-        SetWindowPos(hwnd, -1, desk.x + 1, desk.y + 1, bw as i32 - 2, bh as i32 - 2, 0);
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        ShowWindow(hwnd, SW_HIDE);
 
-        // 单个 DWrite/D2D 栅格器同时服务托盘图标与运行时字形缓存
+        // DWrite 矢量 emoji + 纯 GDI 灰度字形缓存，同时服务托盘图标
         let mut cache = GlyphCache::new();
         let tray_sprite = cache.render_tray("🔥");
-        if tray_sprite.is_none() {
-            let msg: Vec<u16> = "未找到 Segoe UI Emoji 字体，请安装或更新 Windows 字体后重启。\0".encode_utf16().collect();
-            let cap: Vec<u16> = "Typing FX\0".encode_utf16().collect();
-            MessageBoxW(null_mut(), msg.as_ptr(), cap.as_ptr(), 0x30);
-        }
         // 连击里程碑托盘图标（✨ 🔥 🏆），替代系统通知
         let ms_icons: [Option<TrayIcon>; 3] = ["✨", "🔥", "🏆"].map(|ch| {
             cache.render_tray(ch).and_then(|sp| make_tray_icon(&sp, false))
@@ -2956,8 +3011,7 @@ fn main() {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_APP_TRAY;
         nid.hIcon = icon_handle;
-        let tip: Vec<u16> = format!("打字特效 {} · 已启用（左键开关 / 右键设置）\0", APP_VERSION)
-            .encode_utf16().collect();
+        let tip = tray_tip(ACTIVE.load(Ordering::Relaxed));
         for (d, s) in nid.szTip.iter_mut().zip(tip.iter()) { *d = *s; }
         Shell_NotifyIconW(NIM_ADD, &nid);
 
@@ -2979,24 +3033,16 @@ fn main() {
         }
         MODE.store(st.mode, Ordering::Relaxed);
 
-        let ok = fx_comp_init(hwnd, desk.x, desk.y, desk.w, desk.h);
-        let frame_ms = if ok == 2 { 50 } else { 33 }; // WARP 软渲染降帧，减轻 DWM/鼠标负担
-        if ok == 0 {
-            badge.shutdown();
-            Shell_NotifyIconW(NIM_DELETE, &nid);
-            for t in ms_icons.iter().flatten() { t.destroy(); }
-            if let Some(t) = &tray_on { t.destroy(); }
-            if let Some(t) = &tray_off { t.destroy(); }
-            DestroyWindow(hwnd); return;
-        }
-        cache.init_tray_sprite(tray_sprite);
+        let mut render = SwRenderer::new(hwnd, desk);
+        let frame_ms = 25; // 软件渲染 40fps：物理按 dt 归一化，动画速度不变
+        timeBeginPeriod(1); // 1ms 定时器精度，消除 sleep 周期抖动
         if st.font != 0 { cache.set_font_level(st.font); }
 
         let mouse_watch = std::thread::spawn(|| mouse_watch_thread(GetModuleHandleW(null())));
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hinst, 0);
         if hook.is_null() {
             badge.shutdown();
-            fx_comp_shutdown();
+            render.shutdown();
             Shell_NotifyIconW(NIM_DELETE, &nid);
             for t in ms_icons.iter().flatten() { t.destroy(); }
             if let Some(t) = &tray_on { t.destroy(); }
@@ -3010,20 +3056,30 @@ fn main() {
         let mut state = FxState::new(desk);
         let mut sprites = TextSprites::new();
         let mut tray_flash: Option<Instant> = None;
+        let mut ctx = FrameCtx {
+            state: &mut state, cache: &mut cache,
+            badge: &mut badge, sprites: &mut sprites, render: &mut render,
+            audio: audio_tx.clone(),
+        };
+        FRAME_CTX.store(&mut ctx as *mut FrameCtx, Ordering::Relaxed);
         SetTimer(hwnd, 1, 1000, null_mut());
+        toast::show("🔥");
         let mut msg: MSG = zeroed();
+        let mut state_was_dirty = true;
         loop {
             let frame_start = Instant::now();
             // 静止且无待栅格化字符、无托盘闪示时阻塞在 GetMessageW，CPU 占用≈0
             if state.clean && !cache.has_pending() && tray_flash.is_none() {
                 if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 { break; }
                 if !process_message(&msg, &mut state, &mut cache, &audio_tx,
-                                    &mut nid, icons, &ms_icons, &mut tray_flash, &mut badge) { break; }
+                                    &mut nid, icons, &ms_icons, &mut tray_flash,
+                                    &mut badge, &mut render) { break; }
             } else {
                 let mut quit = false;
                 while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                     if !process_message(&msg, &mut state, &mut cache, &audio_tx,
-                                        &mut nid, icons, &ms_icons, &mut tray_flash, &mut badge) { quit = true; break; }
+                                        &mut nid, icons, &ms_icons, &mut tray_flash,
+                                        &mut badge, &mut render) { quit = true; break; }
                 }
                 if quit { break; }
             }
@@ -3034,7 +3090,11 @@ fn main() {
                 }
             }
             cache.tick(2);
-            render_frame(&mut state, &mut badge, &mut sprites);
+            if !state.clean || state_was_dirty {
+                let items = render_frame(&mut state, &mut badge, &mut sprites);
+                render.frame(&items);
+                state_was_dirty = !state.clean;
+            }
             if state.clean {
                 if cache.has_pending() { std::thread::sleep(Duration::from_millis(16)); }
                 else if tray_flash.is_some() { std::thread::sleep(Duration::from_millis(30)); }
@@ -3044,7 +3104,9 @@ fn main() {
             let target = Duration::from_millis(frame_ms);
             if spent < target { std::thread::sleep(target - spent); }
         }
+        FRAME_CTX.store(null_mut(), Ordering::Relaxed);
         HW.store(0, Ordering::Relaxed);
+        timeEndPeriod(1);
         KillTimer(hwnd, 1);
         drop(audio_tx);
 
@@ -3053,7 +3115,7 @@ fn main() {
         let _ = mouse_watch.join();
         UnhookWindowsHookEx(hook);
         badge.shutdown();
-        fx_comp_shutdown();
+        render.shutdown();
         Shell_NotifyIconW(NIM_DELETE, &nid);
         for t in ms_icons.iter().flatten() { t.destroy(); }
         if let Some(t) = &tray_on { t.destroy(); }
