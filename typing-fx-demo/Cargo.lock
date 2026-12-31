@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "typing-fx-demo"
-version = "5.12.0"
+version = "5.17.0"

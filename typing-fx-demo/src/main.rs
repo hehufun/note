@@ -207,6 +207,7 @@ const WM_COMMAND: u32 = 0x0111;
 const WM_MENUSELECT: u32 = 0x011F;
 const WM_APP_TEST_SOUND: u32 = 0x800E;
 const WM_APP_DEMO: u32 = 0x8013;
+const WM_APP_CLEAR: u32 = 0x8014;
 const MF_STRING: u32 = 0x0000_0000;
 const MF_GRAYED: u32 = 0x0000_0001;
 const MF_DISABLED: u32 = 0x0000_0002;
@@ -263,6 +264,7 @@ extern "system" {
     fn PostMessageW(hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> i32;
     fn SendMessageW(hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
     fn GetSystemMetrics(nIndex: i32) -> i32;
+    fn EnumDisplaySettingsW(lpszDeviceName: *const u16, iModeNum: u32, lpDevMode: *mut DEVMODEW) -> i32;
     fn GetCursorPos(lpPoint: *mut POINT) -> i32;
     fn GetAsyncKeyState(vKey: i32) -> i16;
     fn GetForegroundWindow() -> HWND;
@@ -333,6 +335,17 @@ struct SIZE { cx: i32, cy: i32 }
 #[repr(C)]
 struct BLENDFUNCTION {
     blend_op: u8, blend_flags: u8, source_constant_alpha: u8, alpha_format: u8,
+}
+#[repr(C)]
+struct DEVMODEW {
+    dmDeviceName: [u16; 32], dmSpecVersion: u16, dmDriverVersion: u16,
+    dmSize: u16, dmDriverExtra: u16, dmFields: u32,
+    dmPositionX: i32, dmPositionY: i32, dmDisplayOrientation: u32, dmDisplayFixedOutput: u32,
+    dmColor: i16, dmDuplex: i16, dmYResolution: i16, dmTTOption: i16, dmCollate: i16,
+    dmFormName: [u16; 32], dmLogPixels: u16, dmBitsPerPel: u32,
+    dmPelsWidth: u32, dmPelsHeight: u32, dmDisplayFlags: u32, dmDisplayFrequency: u32,
+    dmICMMethod: u32, dmICMIntent: u32, dmMediaType: u32, dmDitherType: u32,
+    dmReserved1: u32, dmReserved2: u32, dmPanningWidth: u32, dmPanningHeight: u32,
 }
 
 #[link(name = "shell32")]
@@ -913,7 +926,7 @@ fn combo_modifier_down() -> bool {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 static HW: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(true);
@@ -921,13 +934,14 @@ static PILE: AtomicBool = AtomicBool::new(false);
 static MILESTONE: AtomicBool = AtomicBool::new(true);  // 连击里程碑托盘闪示
 static PIP_A: AtomicBool = AtomicBool::new(true);      // 里程碑琵琶上行琶音
 static WPM_ON: AtomicBool = AtomicBool::new(true);     // 键速标徽
-static MOUSE_FX: AtomicU32 = AtomicU32::new(2); // 鼠标点击特效：0=关闭，1=四射，2=光圈
+static MOUSE_FX: AtomicU32 = AtomicU32::new(2); // 鼠标点击特效位掩码：bit0=四射，bit1=光圈，0=关闭
 static FEEL: AtomicU32 = AtomicU32::new(0);            // 0=柔润 1=清脆 2=复古 3=无声音
 fn sound_on() -> bool { FEEL.load(Ordering::Relaxed) != 3 }
 static THEME: AtomicU32 = AtomicU32::new(0);      // 0=自动，1=深色，2=浅色（黑白适配）
 static SIZE_LEVEL: AtomicU32 = AtomicU32::new(0); // 0=自动，1..5=小/中/大/超大/极大
-static CAP_LEVEL: AtomicU32 = AtomicU32::new(3);  // 1..5=少/中/多/超多/非常多
-static FPS_LEVEL: AtomicU32 = AtomicU32::new(0);  // 0=60 1=160 2=320
+static CAP_LEVEL: AtomicU32 = AtomicU32::new(0);  // 0=自动，1..5=250/500/700/2000/5000
+static FPS_LEVEL: AtomicU32 = AtomicU32::new(0);  // 0=自动 1=60 2=160 3=320
+static AUTO_FRAME_MS: AtomicU64 = AtomicU64::new(16); // 自动档生效帧间隔（按主屏刷新率）
 static FADE_LEVEL: AtomicU32 = AtomicU32::new(2); // 0=2秒 1=4秒 2=6秒 3=12秒 4=不消失
 static IGNORE_COMBO: AtomicBool = AtomicBool::new(true);  // 忽略 Ctrl/Alt/Win 组合键
 static IGNORE_FKEYS: AtomicBool = AtomicBool::new(true);  // 忽略 F1~F12
@@ -935,7 +949,22 @@ const FADE_SECS: [f32; 5] = [2.0, 4.0, 6.0, 12.0, 0.0]; // 0=不消失
 static PROF_PILE: AtomicU32 = AtomicU32::new(0);
 static PROF_SLEEP: AtomicU32 = AtomicU32::new(0);
 static PROF_MOVE: AtomicU32 = AtomicU32::new(0);  // 帧间位移合计 ×100
-const FRAME_MS: [u64; 3] = [16, 6, 3];
+const FPS_FRAME_MS: [u64; 4] = [0, 16, 6, 3]; // 显式档位帧间隔（毫秒）
+fn frame_ms() -> u64 {
+    let lv = FPS_LEVEL.load(Ordering::Relaxed) as usize;
+    if lv == 0 { AUTO_FRAME_MS.load(Ordering::Relaxed) } else { FPS_FRAME_MS[lv.min(3)] }
+}
+/// 自动档：主屏当前刷新率换算的帧间隔（1000/Hz，限制 3..=16ms）
+fn refresh_frame_ms() -> u64 {
+    unsafe {
+        let mut dm: DEVMODEW = zeroed();
+        dm.dmSize = size_of::<DEVMODEW>() as u16;
+        if EnumDisplaySettingsW(null(), 0xFFFF_FFFF, &mut dm) != 0 && dm.dmDisplayFrequency >= 30 {
+            return (1000 / dm.dmDisplayFrequency as u64).clamp(3, 16);
+        }
+    }
+    16
+}
 static DESK_X: AtomicI32 = AtomicI32::new(0);
 static DESK_Y: AtomicI32 = AtomicI32::new(0);
 static DESK_W: AtomicI32 = AtomicI32::new(1920);
@@ -957,7 +986,7 @@ const MODE_NAMES: [&str; 3] = ["光环", "打地鼠", "对线"];
 pub enum MenuPreview {
     None,
     Halo, Mole, Versus,
-    MouseRays, MouseRing,
+    MouseRays, MouseRing, MouseBoth,
     Size(u32), Cap(u32), Pile,
     Sound(u32), Demo,
 }
@@ -1015,7 +1044,35 @@ fn emoji_em_size() -> f32 {
     const EM: [f32; 6] = [0.0, 96.0, 96.0, 128.0, 160.0, 192.0];
     EM[effective_size_level() as usize]
 }
-fn cap_total() -> usize { CAP_VALUES[CAP_LEVEL.load(Ordering::Relaxed) as usize] }
+/// 自动粒子上限：按虚拟桌面高度选档（4K→2000，2K→700，1080p→500）
+fn auto_cap_level() -> u32 {
+    let h = DESK_H.load(Ordering::Relaxed);
+    if h > 1800 { 4 } else if h > 1200 { 3 } else { 2 }
+}
+fn effective_cap_level() -> u32 {
+    let l = CAP_LEVEL.load(Ordering::Relaxed);
+    if l == 0 { auto_cap_level() } else { l.min(5) }
+}
+fn cap_total() -> usize { CAP_VALUES[effective_cap_level() as usize] }
+/// emoji 大小倍率文本：0.75→×0.75，1.0→×1.0，1.5→×1.5
+fn scale_label(scale: f32) -> String {
+    let mut t = format!("{:.2}", scale);
+    if t.ends_with('0') { t.pop(); }
+    format!("×{}", t)
+}
+/// 菜单展示文本：自动项附当前生效数值，其余直接显示数值
+fn size_menu_labels() -> Vec<String> {
+    (0..=5u32).map(|l| {
+        if l == 0 { format!("自动 ({})", scale_label(size_scale())) }
+        else { scale_label(SIZE_SCALES[l as usize]) }
+    }).collect()
+}
+fn cap_menu_labels() -> Vec<String> {
+    (0..=5u32).map(|l| {
+        if l == 0 { format!("自动 ({})", CAP_VALUES[effective_cap_level() as usize]) }
+        else { CAP_VALUES[l as usize].to_string() }
+    }).collect()
+}
 fn fade_secs() -> f32 { FADE_SECS[FADE_LEVEL.load(Ordering::Relaxed) as usize] }
 
 fn settings_path() -> Option<std::path::PathBuf> {
@@ -1043,11 +1100,11 @@ fn load_settings() -> Settings {
         milestone: on("milestone"),
         pipa: on("pipa"),
         wpm: on("wpm"),
-        // 旧版 mouse=1 迁移为「光圈」，mouse=0 为关闭
-        mouse_fx: get("mfx=").filter(|&v| v <= 2).unwrap_or_else(|| if on("mouse") { 2 } else { 0 }),
+        // 旧版 mouse=1 迁移为「光圈」，mouse=0 为关闭；mfx 为位掩码（1=四射 2=光圈 3=两者）
+        mouse_fx: get("mfx=").filter(|&v| v <= 3).unwrap_or_else(|| if on("mouse") { 2 } else { 0 }),
         size: get("size=").filter(|&v| (1..=5).contains(&v)).unwrap_or(0),
-        cap: get("cap=").filter(|&v| (1..=5).contains(&v)).unwrap_or(3),
-        fps: get("fps=").filter(|&v| v <= 2).unwrap_or(0),
+        cap: get("cap=").filter(|&v| v <= 5).unwrap_or(0),
+        fps: get("fpsmode=").filter(|&v| v <= 3).unwrap_or(0),
         fade: get("fade=").filter(|&v| v <= 4).unwrap_or(2),
         ignore_combo: on("nocombo"),
         ignore_fkeys: on("nofkeys"),
@@ -1074,7 +1131,7 @@ fn save_settings() {
             format!("bx={}\nby={}\n", bx, by)
         } else { String::new() };
         let _ = std::fs::write(p, format!(
-            "pile={}\nsize={}\ncap={}\nfps={}\nfade={}\nnocombo={}\nnofkeys={}\nfont={}\ntheme={}\nmilestone={}\npipa={}\nwpm={}\nmouse={}\nmfx={}\nfeel={}\nmode={}\nchaos={}\nlock={}\nbsize={}\n{}",
+            "pile={}\nsize={}\ncap={}\nfpsmode={}\nfade={}\nnocombo={}\nnofkeys={}\nfont={}\ntheme={}\nmilestone={}\npipa={}\nwpm={}\nmouse={}\nmfx={}\nfeel={}\nmode={}\nchaos={}\nlock={}\nbsize={}\n{}",
             b(PILE.load(Ordering::Relaxed)),
             SIZE_LEVEL.load(Ordering::Relaxed), CAP_LEVEL.load(Ordering::Relaxed),
             FPS_LEVEL.load(Ordering::Relaxed), FADE_LEVEL.load(Ordering::Relaxed),
@@ -1913,11 +1970,12 @@ impl FxState {
         (p.x as f32, p.y as f32)
     }
 
-    /// 鼠标点击反馈：btn 0=左 1=右 2=中；1=四射（光丝向四周飞溅），2=光圈（PowerToys 式柔光盘 + 涟漪）
+    /// 鼠标点击反馈：btn 0=左 1=右 2=中；位掩码 bit0=四射（光丝向四周飞溅），bit1=光圈（PowerToys 式柔光盘 + 涟漪）
     fn on_mouse(&mut self, x: f32, y: f32, btn: u32) {
         self.clean = false;
+        let mask = MOUSE_FX.load(Ordering::Relaxed);
         let col = mouse_palette(btn);
-        if MOUSE_FX.load(Ordering::Relaxed) == 1 {
+        if mask & 1 != 0 {
             let n = if btn == 2 { 24 } else { 20 };
             for k in 0..n {
                 let a = k as f32 * std::f32::consts::TAU / n as f32
@@ -1940,7 +1998,8 @@ impl FxState {
                 color: [255, 255, 255], rad: 10.0, mouse: false });
             self.waves.push(Wave { bx: x, by: y, r: 5.0,
                 vr: if btn == 2 { 3.4 } else { 2.6 }, life: 0.75, color: col });
-        } else {
+        }
+        if mask & 2 != 0 {
             let rad = match btn { 1 => 62.0, 2 => 72.0, _ => 52.0 };
             self.sparks.push(Spark { bx: x, by: y, life: 0.9, color: col,
                 rad, mouse: true });
@@ -1993,11 +2052,11 @@ impl FxState {
 
         let mode = MODE.load(Ordering::Relaxed);
         if mode == 1 {
-            // 打地鼠：一字一只地鼠，脑袋就是刚打的字，锤子敲下
+            // 打地鼠：一字一只地鼠，显示在输入位置右侧旁边，脑袋就是刚打的字，锤子敲下
             let ch = vk_to_char(ev.vk);
-            let jx = (self.f01() - 0.5) * 72.0;
-            let jy = (self.f01() - 0.5) * 36.0 + 28.0;
-            self.moles.push(Mole { bx: tx + jx, by: ty + jy, ch, life: 1.0 });
+            let jx = (self.f01() - 0.5) * 20.0;
+            let jy = (self.f01() - 0.5) * 24.0;
+            self.moles.push(Mole { bx: tx + 96.0 + jx, by: ty + jy, ch, life: 1.0 });
             if self.moles.len() > 7 { self.moles.remove(0); }
             return;
         } else if mode == 2 {
@@ -2153,7 +2212,7 @@ impl FxState {
             return;
         }
         let loopable = matches!(pv, MenuPreview::Halo | MenuPreview::Mole | MenuPreview::Versus
-            | MenuPreview::MouseRays | MenuPreview::MouseRing | MenuPreview::Size(_)
+            | MenuPreview::MouseRays | MenuPreview::MouseRing | MenuPreview::MouseBoth | MenuPreview::Size(_)
             | MenuPreview::Sound(_));
         self.preview = if loopable { Some((pv, x, y, Instant::now())) } else { None };
         self.preview_once(pv, x, y, cache, audio);
@@ -2185,7 +2244,7 @@ impl FxState {
                     life: 0.9, color: fx_palette(false, false, true) });
             }
             MenuPreview::Mole => {
-                self.moles.push(Mole { bx: x, by: y + 10.0, ch: "字".into(), life: 1.0 });
+                self.moles.push(Mole { bx: x + 96.0, by: y, ch: "字".into(), life: 1.0 });
                 if self.moles.len() > 4 { self.moles.remove(0); }
             }
             MenuPreview::Versus => {
@@ -2215,6 +2274,11 @@ impl FxState {
                     rad: 52.0, mouse: true });
                 self.waves.push(Wave { bx: x, by: y, r: 5.0, vr: 2.6, life: 0.75, color: col });
             }
+            MenuPreview::MouseBoth => {
+                self.preview_once(MenuPreview::MouseRays, x, y, cache, audio);
+                self.sparks.push(Spark { bx: x, by: y, life: 0.9, color: col,
+                    rad: 52.0, mouse: true });
+            }
             MenuPreview::Size(l) => {
                 let mul = SIZE_SCALES[l as usize];
                 let s = if mul == 0.0 { scale } else { mul };
@@ -2222,7 +2286,8 @@ impl FxState {
                 self.add_emoji_burst(x, y, 2, sz, cache, false);
             }
             MenuPreview::Cap(l) => {
-                let n = [8, 16, 28, 44, 64][l as usize];
+                let lv = if l == 0 { auto_cap_level() } else { l.min(5) };
+                let n = [8, 16, 28, 44, 64][lv.saturating_sub(1).min(4) as usize];
                 self.add_rays(x, y, n, col);
                 self.sparks.push(Spark { bx: x, by: y, life: 0.7, color: col,
                     rad: 24.0, mouse: false });
@@ -2858,7 +2923,6 @@ fn render_frame(state: &mut FxState, badge: &mut BadgeWindow,
             let k = ((p - 0.62) / 0.38).min(1.0);
             (1.0 - k, -102.0 - k * 64.0, 4.0 - k * 50.0, 1.0)
         };
-        push(0, m.bx, m.by + 20.0, 0., 0., 30.0, 0., 0., 0.72 * m.life, [26, 20, 16], 0);
         push(3, m.bx, m.by + 12.0 - rise * 38.0, 0., 0., 100.0 * squash, 0., 0.,
              m.life.min(1.0), [255, 255, 255], mole_img);
         if p >= 0.24 {
@@ -2979,6 +3043,7 @@ unsafe fn process_message(
             }
         }
         WM_TIMER => {
+            AUTO_FRAME_MS.store(refresh_frame_ms(), Ordering::Relaxed);
             if !MENU_OPEN.load(Ordering::Relaxed) { raise_topmost(msg.hwnd); }
             badge.raise();
             return true;
@@ -2993,6 +3058,18 @@ unsafe fn process_message(
             }
         }
         WM_APP_DEMO => { run_demo(state, cache, audio_tx, None); }
+        WM_APP_CLEAR => {
+            state.sparks.clear();
+            state.waves.clear();
+            state.particles.clear();
+            state.moles.clear();
+            state.taunts.clear();
+            state.spotlight = None;
+            state.combo = 0;
+            state.tier = 0;
+            state.clean = true;
+            render.hide();
+        }
         WM_APP_TOGGLE => {
             let on = !ACTIVE.load(Ordering::Relaxed);
             ACTIVE.store(on, Ordering::Relaxed);
@@ -3165,6 +3242,7 @@ fn main() {
         }
         MODE.store(st.mode, Ordering::Relaxed);
         FPS_LEVEL.store(st.fps, Ordering::Relaxed);
+        AUTO_FRAME_MS.store(refresh_frame_ms(), Ordering::Relaxed);
         FADE_LEVEL.store(st.fade, Ordering::Relaxed);
         IGNORE_COMBO.store(st.ignore_combo, Ordering::Relaxed);
         IGNORE_FKEYS.store(st.ignore_fkeys, Ordering::Relaxed);
@@ -3245,8 +3323,7 @@ fn main() {
                 else if tray_flash.is_some() { std::thread::sleep(Duration::from_millis(30)); }
             } else {
                 let spent = frame_start.elapsed();
-                let target = Duration::from_millis(
-                    FRAME_MS[FPS_LEVEL.load(Ordering::Relaxed) as usize]);
+                let target = Duration::from_millis(frame_ms());
                 if spent < target { std::thread::sleep(target - spent); }
             }
             if prof {
@@ -3257,10 +3334,10 @@ fn main() {
                         .create(true).append(true).open(&prof_path) {
                         let np = PROF_PILE.load(Ordering::Relaxed) as f32;
                         let (cx, cy) = state.last_caret.map_or((-1.0, -1.0), |(x, y, _)| (x, y));
-                        let _ = writeln!(f, "fps={} work_ms={:.1} max_items={} tier={} pile={} sleep={} move={:.3} cx={:.0} cy={:.0}",
+                        let _ = writeln!(f, "fps={} work_ms={:.1} max_items={} tier={} ms={} pile={} sleep={} move={:.3} cx={:.0} cy={:.0}",
                             prof_frames,
                             prof_work.as_secs_f32() * 1000.0 / prof_frames.max(1) as f32,
-                            prof_items, FPS_LEVEL.load(Ordering::Relaxed),
+                            prof_items, FPS_LEVEL.load(Ordering::Relaxed), frame_ms(),
                             np as u32, PROF_SLEEP.load(Ordering::Relaxed),
                             PROF_MOVE.load(Ordering::Relaxed) as f32 / 100.0 / np.max(1.0),
                             cx, cy);

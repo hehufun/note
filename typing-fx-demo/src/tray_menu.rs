@@ -27,8 +27,8 @@ const G_SIZE: u32 = 5;     // emoji 大小
 const G_CAP: u32 = 6;      // 粒子上限
 const G_CHECKS: u32 = 7;   // 布尔开关（0..7）
 const G_ACTIONS: u32 = 8;  // 试听/重置/演示/退出
-const G_FPS: u32 = 9;      // 帧率（60/160/320）
-const G_FADE: u32 = 10;    // 消失时间（2/4/6/12秒/不消失）
+const G_FPS: u32 = 9;      // 帧率（自动/60/160/320）
+const G_FADE: u32 = 10;    // 消失时间（2/4/6/12秒/不消失/清理屏幕）
 
 #[inline]
 fn cmd(group: u32, offset: u32) -> u32 { IDM_BASE + group * IDM_STEP + offset }
@@ -54,22 +54,6 @@ fn wide(s: &str) -> Vec<u16> { format!("{}\0", s).encode_utf16().collect() }
 fn check_flags(on: bool) -> u32 { if on { MF_CHECKED } else { MF_UNCHECKED } }
 #[inline]
 fn selected_flags(current: u32, index: u32) -> u32 { check_flags(current == index) }
-
-fn now_secs() -> i32 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default().as_secs() as i32
-}
-
-/// 退出二次确认：首次点击后 4 秒内再点一次才真正退出
-static CONFIRM_EXIT: AtomicI32 = AtomicI32::new(0);
-
-fn confirming_exit() -> bool {
-    let at = CONFIRM_EXIT.load(Ordering::Relaxed);
-    if at == 0 { return false; }
-    if now_secs() - at <= 4 { true }
-    else { CONFIRM_EXIT.store(0, Ordering::Relaxed); false }
-}
 
 // ---------- 前台归属三件套（对齐 Catime tray_menu_tracking.c） ----------
 #[derive(Default)]
@@ -229,6 +213,35 @@ unsafe fn append_submenu(
     }
 }
 
+unsafe fn append_mouse_fx_submenu(parent: HMENU) {
+    let sub = CreatePopupMenu();
+    if sub.is_null() { return; }
+    let cur = MOUSE_FX.load(Ordering::Relaxed);
+    append_item(sub, "四射", check_flags(cur & 1 != 0), cmd(G_MOUSE_FX, 0));
+    append_item(sub, "光圈", check_flags(cur & 2 != 0), cmd(G_MOUSE_FX, 1));
+    AppendMenuW(sub, MF_SEPARATOR, 0, null());
+    append_item(sub, "关闭", check_flags(cur & 3 == 0), cmd(G_MOUSE_FX, 2));
+    let text = wide("鼠标点击特效");
+    if AppendMenuW(parent, MF_POPUP, sub as usize, text.as_ptr()) == 0 {
+        DestroyMenu(sub);
+    }
+}
+
+unsafe fn append_fade_submenu(parent: HMENU) {
+    let sub = CreatePopupMenu();
+    if sub.is_null() { return; }
+    let current = FADE_LEVEL.load(Ordering::Relaxed);
+    for (i, label) in ["2秒", "4秒", "6秒", "12秒", "不消失"].iter().enumerate() {
+        append_item(sub, label, selected_flags(current, i as u32), cmd(G_FADE, i as u32));
+    }
+    AppendMenuW(sub, MF_SEPARATOR, 0, null());
+    append_item(sub, "清理屏幕", 0, cmd(G_FADE, 5));
+    let text = wide("消失时间");
+    if AppendMenuW(parent, MF_POPUP, sub as usize, text.as_ptr()) == 0 {
+        DestroyMenu(sub);
+    }
+}
+
 unsafe fn append_font_submenu(parent: HMENU) {
     let sub = CreatePopupMenu();
     if sub.is_null() { return; }
@@ -260,12 +273,13 @@ unsafe fn build_menu(menu: HMENU) {
     // 模式、鼠标点击、emoji 与粒子
     append_submenu(menu, "模式", &MODE_NAMES,
         MODE.load(Ordering::Relaxed), cmd(G_MODE, 0));
-    append_submenu(menu, "鼠标点击特效", &["关闭", "四射", "光圈"],
-        MOUSE_FX.load(Ordering::Relaxed), cmd(G_MOUSE_FX, 0));
-    append_submenu(menu, "emoji 大小", &["自动", "小", "中", "大", "超大", "极大"],
-        SIZE_LEVEL.load(Ordering::Relaxed), cmd(G_SIZE, 0));
-    append_submenu(menu, "粒子上限", &["少", "中", "多", "超多", "非常多"],
-        CAP_LEVEL.load(Ordering::Relaxed).saturating_sub(1), cmd(G_CAP, 0));
+    append_mouse_fx_submenu(menu);
+    let size_labels = size_menu_labels();
+    append_submenu(menu, "emoji 大小", &size_labels.iter().map(String::as_str).collect::<Vec<_>>(),
+        SIZE_LEVEL.load(Ordering::Relaxed).min(5), cmd(G_SIZE, 0));
+    let cap_labels = cap_menu_labels();
+    append_submenu(menu, "粒子上限", &cap_labels.iter().map(String::as_str).collect::<Vec<_>>(),
+        CAP_LEVEL.load(Ordering::Relaxed).min(5), cmd(G_CAP, 0));
     append_font_submenu(menu);
     append_item(menu, "底部 emoji 堆叠", check_flags(PILE.load(Ordering::Relaxed)), cmd(G_CHECKS, 2));
     append_item(menu, "连击里程碑", check_flags(MILESTONE.load(Ordering::Relaxed)), cmd(G_CHECKS, 4));
@@ -285,10 +299,9 @@ unsafe fn build_menu(menu: HMENU) {
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
     // 整体
-    append_submenu(menu, "帧率", &["60", "160", "320"],
-        FPS_LEVEL.load(Ordering::Relaxed), cmd(G_FPS, 0));
-    append_submenu(menu, "消失时间", &["2秒", "4秒", "6秒", "12秒", "不消失"],
-        FADE_LEVEL.load(Ordering::Relaxed), cmd(G_FADE, 0));
+    append_submenu(menu, "帧率", &["自动", "60", "160", "320"],
+        FPS_LEVEL.load(Ordering::Relaxed).min(3), cmd(G_FPS, 0));
+    append_fade_submenu(menu);
     append_submenu(menu, "主题", &["自动", "深色", "浅色"],
         THEME.load(Ordering::Relaxed), cmd(G_THEME, 0));
     append_item(menu, "乱跳配色", check_flags(CHAOS_COLOR.load(Ordering::Relaxed)), cmd(G_CHECKS, 5));
@@ -297,8 +310,7 @@ unsafe fn build_menu(menu: HMENU) {
     append_item(menu, "演示特效", 0, cmd(G_ACTIONS, 2));
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
-    let exit_text = if confirming_exit() { "确认退出？" } else { "退出" };
-    append_item(menu, exit_text, 0, cmd(G_ACTIONS, 3));
+    append_item(menu, "退出", 0, cmd(G_ACTIONS, 3));
 }
 
 /// 触发主特效层一次短演示，用于即时查看当前参数效果
@@ -322,15 +334,18 @@ fn preview_of(hmenu: HMENU, id: u32, flags: u32) -> Option<MenuPreview> {
             (G_MODE, 0) => MenuPreview::Halo,
             (G_MODE, 1) => MenuPreview::Mole,
             (G_MODE, 2) => MenuPreview::Versus,
-            // 鼠标点击特效：关闭不显示，四射/光圈循环展示
-            (G_MOUSE_FX, 1) => MenuPreview::MouseRays,
-            (G_MOUSE_FX, 2) => MenuPreview::MouseRing,
+            // 鼠标点击特效（多选）：四射/光圈循环展示，两者都开则合并预览
+            (G_MOUSE_FX, 0..=1) => {
+                if MOUSE_FX.load(Ordering::Relaxed) & 3 == 3 { MenuPreview::MouseBoth }
+                else if offset == 0 { MenuPreview::MouseRays }
+                else { MenuPreview::MouseRing }
+            }
             // 声效：不显示 emoji，循环播放对应声音
             (G_FEEL, 0..=3) => MenuPreview::Sound(offset),
             // emoji 大小：循环播放，直观对比尺寸
             (G_SIZE, 0..=5) => MenuPreview::Size(offset),
-            // 粒子上限：一次丢出对应数量的粒子
-            (G_CAP, 0..=4) => MenuPreview::Cap(offset),
+            // 粒子上限：一次丢出对应数量的粒子（0=自动）
+            (G_CAP, 0..=5) => MenuPreview::Cap(offset),
             (G_CHECKS, 2) => MenuPreview::Pile,
             (G_ACTIONS, 2) => MenuPreview::Demo,
             _ => MenuPreview::None,
@@ -482,10 +497,19 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             MODE.store(offset, Ordering::Relaxed);
             save_settings();
         }
-        (G_MOUSE_FX, 0..=2) => {
-            MOUSE_FX.store(offset, Ordering::Relaxed);
+        (G_MOUSE_FX, 0) => {
+            MOUSE_FX.store(MOUSE_FX.load(Ordering::Relaxed) ^ 1, Ordering::Relaxed);
             save_settings();
             demo_effect();
+        }
+        (G_MOUSE_FX, 1) => {
+            MOUSE_FX.store(MOUSE_FX.load(Ordering::Relaxed) ^ 2, Ordering::Relaxed);
+            save_settings();
+            demo_effect();
+        }
+        (G_MOUSE_FX, 2) => {
+            MOUSE_FX.store(0, Ordering::Relaxed);
+            save_settings();
         }
         (G_FEEL, 0..=3) => {
             FEEL.store(offset, Ordering::Relaxed);
@@ -505,8 +529,8 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             PostMessageW(owner, WM_APP_SIZE, 0, 0);
             demo_effect();
         }
-        (G_CAP, 0..=4) => {
-            CAP_LEVEL.store(offset + 1, Ordering::Relaxed);
+        (G_CAP, 0..=5) => {
+            CAP_LEVEL.store(offset, Ordering::Relaxed);
             save_settings();
             demo_effect();
         }
@@ -549,7 +573,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             save_settings();
             demo_effect();
         }
-        (G_FPS, 0..=2) => {
+        (G_FPS, 0..=3) => {
             FPS_LEVEL.store(offset, Ordering::Relaxed);
             save_settings();
         }
@@ -557,6 +581,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             FADE_LEVEL.store(offset, Ordering::Relaxed);
             save_settings();
         }
+        (G_FADE, 5) => { PostMessageW(owner, WM_APP_CLEAR, 0, 0); }
         (G_CHECKS, 6) => {
             let on = !IGNORE_COMBO.load(Ordering::Relaxed);
             IGNORE_COMBO.store(on, Ordering::Relaxed);
@@ -575,16 +600,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             save_settings();
         }
         (G_ACTIONS, 2) => { demo_effect(); }
-        (G_ACTIONS, 3) => {
-            let now = now_secs();
-            let at = CONFIRM_EXIT.load(Ordering::Relaxed);
-            if at == 0 || now - at > 4 {
-                CONFIRM_EXIT.store(now, Ordering::Relaxed);
-            } else {
-                CONFIRM_EXIT.store(0, Ordering::Relaxed);
-                PostMessageW(owner, WM_CLOSE, 0, 0);
-            }
-        }
+        (G_ACTIONS, 3) => { PostMessageW(owner, WM_CLOSE, 0, 0); }
         _ => return false,
     }
     true
