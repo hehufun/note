@@ -9,7 +9,7 @@
 - 源码：https://github.com/hehufun/note
 
 - 路径即笔记：`#/foo/bar` 对应一条笔记，复制完整链接即可直达
-- 纯前端，内容存 `localStorage`，支持跨设备云端同步
+- 纯前端，内容存 `localStorage`，无需后端
 - 界面全 emoji、语言中立，深浅色跟随系统
 - VSCode 式行号编辑器；编辑器边缘热区可开关打字特效（默认关闭）
 
@@ -30,5 +30,5 @@
 
 ## 构建
 
-- 网页：根目录静态文件，直接部署（GitHub Pages / 腾讯云 COS）
+- 网页：根目录静态文件，直接部署
 - 程序：本地 `python scripts/publish.py --downloads`，或在 GitHub Actions 手动触发 `Build firetype.exe`
