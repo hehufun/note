@@ -176,6 +176,7 @@ const WM_APP_SOUND: u32 = 0x8007;
 const WM_APP_MOUSE: u32 = 0x8008;
 const WM_APP_WPM: u32 = 0x8009;
 const WM_APP_AUTOSTART: u32 = 0x8016;
+const WM_APP_BADGE: u32 = 0x8017;
 const PM_REMOVE: u32 = 0x0001;
 const WS_POPUP: u32 = 0x8000_0000;
 const WS_EX_LAYERED: u32 = 0x0008_0000;
@@ -880,7 +881,8 @@ unsafe extern "system" fn mouse_watch_proc(code: i32, wparam: WPARAM, lparam: LP
                 PostMessageW(main, WM_APP_MOUSE, btn as WPARAM, lp as LPARAM);
             }
         } else if wparam == WM_MOUSEWHEEL as usize
-            && WPM_ON.load(Ordering::Relaxed) && !BADGE_LOCK.load(Ordering::Relaxed) {
+            && WPM_ON.load(Ordering::Relaxed) && !BADGE_LOCK.load(Ordering::Relaxed)
+            && !BADGE_DRAGGING.load(Ordering::Relaxed) {
             let bh = BADGE_HW.load(Ordering::Relaxed) as HWND;
             if !bh.is_null() {
                 let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
@@ -991,6 +993,7 @@ static BADGE_Y: AtomicI32 = AtomicI32::new(i32::MIN);
 static BADGE_LOCK: AtomicBool = AtomicBool::new(false);
 static BADGE_SIZE: AtomicI32 = AtomicI32::new(48); // 标徽字号 10..220，滚轮调节
 static BADGE_DRAG: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+static BADGE_DRAGGING: AtomicBool = AtomicBool::new(false);
 static BADGE_HW: AtomicUsize = AtomicUsize::new(0);
 static DEMO_SEQ: AtomicU32 = AtomicU32::new(0);
 static MODE: AtomicU32 = AtomicU32::new(0); // 0=光环 1=打地鼠 2=对线
@@ -2465,6 +2468,9 @@ unsafe extern "system" fn badge_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     let next = (cur + if delta > 0 { step } else { -step }).clamp(10, 220);
                     BADGE_SIZE.store(next, Ordering::Relaxed);
                     save_settings();
+                    // 主循环静止时阻塞在 GetMessageW，需主动唤醒立即重绘标徽
+                    let main = HW.load(Ordering::Relaxed) as HWND;
+                    if !main.is_null() { PostMessageW(main, WM_APP_BADGE, 0, 0); }
                 }
                 return 0;
             }
@@ -2474,6 +2480,7 @@ unsafe extern "system" fn badge_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 GetCursorPos(&mut p);
                 GetWindowRect(hwnd, &mut r);
                 *BADGE_DRAG.lock().unwrap() = Some((p.x, p.y, r.left, r.top));
+                BADGE_DRAGGING.store(true, Ordering::Relaxed);
                 SetCapture(hwnd);
                 return 0;
             }
@@ -2498,6 +2505,7 @@ unsafe extern "system" fn badge_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             WM_LBUTTONUP | WM_RBUTTONUP => {
                 *BADGE_DRAG.lock().unwrap() = None;
+                BADGE_DRAGGING.store(false, Ordering::Relaxed);
                 ReleaseCapture();
                 save_settings();
                 return 0;
@@ -3197,6 +3205,9 @@ unsafe fn process_message(
                 render.hide();
                 unsafe { badge.hide(); }
             }
+        }
+        WM_APP_BADGE => {
+            sync_badge(state, badge);
         }
         WM_APP_PILE => {
             if !PILE.load(Ordering::Relaxed) { state.clear_pile(); }

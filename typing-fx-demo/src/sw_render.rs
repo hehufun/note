@@ -5,6 +5,8 @@
 use crate::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(not(test))]
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::thread::JoinHandle;
 
@@ -27,6 +29,24 @@ struct Sprite {
 static SPRITES: OnceLock<RwLock<HashMap<u32, Sprite>>> = OnceLock::new();
 fn sprites() -> &'static RwLock<HashMap<u32, Sprite>> {
     SPRITES.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// 异常包围盒限频写诊断日志（每 10 秒最多一条）
+#[cfg(not(test))]
+static LAST_ANOMALY: AtomicU64 = AtomicU64::new(0);
+fn anomaly(msg: &str) {
+    #[cfg(not(test))]
+    {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs()).unwrap_or(0);
+        let prev = LAST_ANOMALY.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) >= 10
+            && LAST_ANOMALY.compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            crate::diag::log(&format!("render: {}", msg));
+        }
+    }
+    #[cfg(test)] { let _ = msg; }
 }
 
 fn downsample_half(w: usize, h: usize, src: &[u8]) -> (usize, usize, Vec<u8>) {
@@ -217,7 +237,7 @@ impl SwRenderer {
             self.hide();
             return;
         }
-        let map = sprites().read().unwrap();
+        let map = sprites().read().unwrap_or_else(|e| e.into_inner());
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         let mut count = 0usize;
         for it in items {
@@ -230,10 +250,19 @@ impl SwRenderer {
         }
         if count == 0 { self.hide(); return; }
         let (vx, vy, vw, vh) = (self.desk.x, self.desk.y, self.desk.w, self.desk.h);
-        let act_x0 = x0.floor().max(vx as f32) as i32;
-        let act_y0 = y0.floor().max(vy as f32) as i32;
-        let act_x1 = x1.ceil().min((vx + vw) as f32) as i32;
-        let act_y1 = y1.ceil().min((vy + vh) as f32) as i32;
+        let (dx1, dy1) = ((vx + vw) as f32, (vy + vh) as f32);
+        let raw_x0 = x0.floor().max(vx as f32).min(dx1);
+        let raw_y0 = y0.floor().max(vy as f32).min(dy1);
+        let raw_x1 = x1.ceil().max(vx as f32).min(dx1);
+        let raw_y1 = y1.ceil().max(vy as f32).min(dy1);
+        let act_x0 = raw_x0 as i32;
+        let act_y0 = raw_y0 as i32;
+        let act_x1 = (raw_x1.max(raw_x0)) as i32;
+        let act_y1 = (raw_y1.max(raw_y0)) as i32;
+        if raw_x1 < raw_x0 || raw_y1 < raw_y0 {
+            anomaly(&format!("inverted bounds x={}..{} y={}..{} items={}",
+                raw_x0, raw_x1, raw_y0, raw_y1, items.len()));
+        }
         let aw = (act_x1 - act_x0).max(1);
         let ah = (act_y1 - act_y0).max(1);
 
@@ -256,7 +285,19 @@ impl SwRenderer {
             if w > self.cap_w || h > self.cap_h { return; }
             self.win_x = wx; self.win_y = wy; self.win_w = ww; self.win_h = wh;
         }
+        // 负宽高经 as usize 会符号扩展成 ~2^64，导致分片越界 panic；此处兜死
+        if ww <= 0 || wh <= 0 {
+            anomaly(&format!("bad window ww={} wh={} x={}..{} y={}..{}",
+                ww, wh, act_x0, act_x1, act_y0, act_y1));
+            self.hide();
+            return;
+        }
         let w = ww as usize; let h = wh as usize;
+        if w > self.cap_w || h > self.cap_h {
+            anomaly(&format!("window exceeds dib {}x{} > {}x{}", w, h, self.cap_w, self.cap_h));
+            self.hide();
+            return;
+        }
         let ix0 = wx; let iy0 = wy;
         let stride = self.cap_w * 4;
 
@@ -340,20 +381,35 @@ fn worker_loop(sh: Arc<Shared>, idx: usize) {
     }
 }
 
-unsafe fn draw_rows(j: &Job) {
-    let map = sprites().read().unwrap();
+unsafe fn draw_rows(job: &Job) {
+    let mut j = *job;
+    if j.buf.is_null() || j.buf_len == 0 || j.stride == 0 { return; }
+    let max_rows = j.buf_len / j.stride;
+    j.h = j.h.min(max_rows);
+    j.w = j.w.min(j.buf_len / 4);
+    j.clip_y0 = j.clip_y0.min(j.h);
+    j.clip_y1 = j.clip_y1.min(j.h).max(j.clip_y0);
+    j.ry0 = j.ry0.min(j.h);
+    j.ry1 = j.ry1.min(j.h).max(j.ry0);
+    j.rx0 = j.rx0.min(j.w);
+    j.rx1 = j.rx1.min(j.w).max(j.rx0);
+    let map = sprites().read().unwrap_or_else(|e| e.into_inner());
     let buf = std::slice::from_raw_parts_mut(j.buf, j.buf_len);
     let cy0 = j.clip_y0.max(j.ry0).min(j.clip_y1);
     let cy1 = j.clip_y1.min(j.ry1).max(cy0);
     if j.full {
         for y in j.clip_y0..j.clip_y1 {
-            buf[y * j.stride..y * j.stride + j.w * 4].fill(0);
+            let a = y * j.stride;
+            buf[a..(a + j.w * 4).min(j.buf_len)].fill(0);
         }
     } else if j.rx0 < j.rx1 && cy0 < cy1 {
         for y in cy0..cy1 {
-            buf[y * j.stride + j.rx0 * 4..y * j.stride + j.rx1 * 4].fill(0);
+            let a = (y * j.stride + j.rx0 * 4).min(j.buf_len);
+            let b = (y * j.stride + j.rx1 * 4).min(j.buf_len);
+            buf[a..b].fill(0);
         }
     }
+    if j.n_items == 0 || j.items.is_null() { return; }
     let items = std::slice::from_raw_parts(j.items, j.n_items);
     for it in items {
         if it.alpha <= 0.005 { continue; }
@@ -389,23 +445,30 @@ unsafe fn draw_rows(j: &Job) {
 }
 
 fn item_bounds(it: &FxItem, map: &HashMap<u32, Sprite>) -> Option<(f32, f32, f32, f32)> {
-    match it.kind {
-        0 => { let h = it.r + 2.0; Some((it.x - h, it.y - h, it.x + h, it.y + h)) }
-        1 => { let h = it.r + it.w * 0.5 + 2.0; Some((it.x - h, it.y - h, it.x + h, it.y + h)) }
+    let b = match it.kind {
+        0 => { let h = it.r + 2.0; (it.x - h, it.y - h, it.x + h, it.y + h) }
+        1 => { let h = it.r + it.w * 0.5 + 2.0; (it.x - h, it.y - h, it.x + h, it.y + h) }
         2 => {
             let p = it.w * 0.5 + 2.0;
-            Some((it.x.min(it.x2) - p, it.y.min(it.y2) - p,
-                  it.x.max(it.x2) + p, it.y.max(it.y2) + p))
+            (it.x.min(it.x2) - p, it.y.min(it.y2) - p,
+             it.x.max(it.x2) + p, it.y.max(it.y2) + p)
         }
         3 => {
             let sp = map.get(&it.sprite)?;
             let size = if it.r > 1.0 { it.r } else { 24.0 };
             let dw = sp.w as f32 * (size / sp.h as f32);
             let (hx, hy) = sprite_half(dw, size, it.angle);
-            Some((it.x - hx, it.y - hy, it.x + hx, it.y + hy))
+            (it.x - hx, it.y - hy, it.x + hx, it.y + hy)
         }
-        _ => None,
+        _ => return None,
+    };
+    if !(b.0.is_finite() && b.1.is_finite() && b.2.is_finite() && b.3.is_finite())
+        || b.2 < b.0 || b.3 < b.1 {
+        anomaly(&format!("bad item kind={} r={} w={} x={} y={} bounds={:?}",
+            it.kind, it.r, it.w, it.x, it.y, b));
+        return None;
     }
+    Some(b)
 }
 
 #[inline]
@@ -611,5 +674,36 @@ fn draw_sprite(buf: &mut [u8], stride: usize, x0: i32, y0: i32, w: usize, h: usi
             uu += du_dx; vv += dv_dx;
         }
         u_row += du_dy; v_row += dv_dy;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 复现 V5.41 crash.log 中 wh=-2123 导致的越界分片
+    #[test]
+    fn draw_rows_clamps_corrupt_job() {
+        let mut buf = vec![0u8; 512 * 128 * 4];
+        let bad_h = usize::MAX - 2123;
+        let step = (bad_h + 6) / 7;
+        let job = Job {
+            buf: buf.as_mut_ptr(), buf_len: buf.len(), stride: 512 * 4,
+            items: std::ptr::null(), n_items: 0,
+            x0: 0, y0: 0, w: 183, h: bad_h,
+            rx0: 0, ry0: 0, rx1: 183, ry1: bad_h,
+            full: true, clip_y0: step, clip_y1: bad_h,
+        };
+        unsafe { draw_rows(&job); }
+    }
+
+    #[test]
+    fn item_bounds_rejects_bad_values() {
+        let map = HashMap::new();
+        let bad = [
+            FxItem { kind: 0, x: 10.0, y: 10.0, x2: 0.0, y2: 0.0, r: -1127.0, w: 0.0, angle: 0.0, alpha: 1.0, color: 0, sprite: 0 },
+            FxItem { kind: 0, x: f32::NAN, y: 10.0, x2: 0.0, y2: 0.0, r: 5.0, w: 0.0, angle: 0.0, alpha: 1.0, color: 0, sprite: 0 },
+        ];
+        for it in &bad { assert!(item_bounds(it, &map).is_none()); }
     }
 }
