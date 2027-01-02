@@ -1,0 +1,33 @@
+const STACK = [
+  { no: '01', title: '全局键盘钩子', desc: 'WH_KEYBOARD_LL 低级钩子捕获按键，不需要管理员权限，也不做 DLL 注入' },
+  { no: '02', title: '软件光栅化分层窗口', desc: '局部分层窗口 + 预乘 BGRA DIB，窗口每帧收缩到活跃粒子包围盒，空闲立刻隐藏' },
+  { no: '03', title: 'DWrite 矢量彩色 emoji', desc: '按尺寸档现渲分色层并缓存，4K 屏放大无损；旋转精灵预降采样 mip' },
+  { no: '04', title: '四级光标定位', desc: 'GetGUIThreadInfo → MapWindowPoints → MSAA OBJID_CARET → 鼠标位置兜底' }
+];
+<Slide style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Head kicker="03 / 桌面版" title="一个 550 KB 的 exe，全局接管键盘" />
+  <Box style={{ position: 'absolute', left: 60, top: 189, width: 1160, height: 440, flexDirection: 'row', gap: 24 }}>
+    <Box style={{ width: 320, height: 440, padding: 28, background: THEME.soft, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+      <Text style={{ fontSize: 96, color: THEME.accent, ...FONT.title }}>550</Text>
+      <Box style={{ height: 4 }} />
+      <Text style={{ fontSize: 20, color: THEME.muted, ...FONT.body }}>KB 单文件 exe</Text>
+      <Box style={{ height: 36 }} />
+      <Text style={{ fontSize: 20, lineHeight: 1.6, color: THEME.ink, ...FONT.body }}>零外部依赖<br />Win32 + DirectWrite<br />托盘常驻，点击暂停或继续</Text>
+    </Box>
+    <Box style={{ width: 816, height: 440, gap: 8 }}>
+      {STACK.map((s, i) => (
+        <Box key={i} style={{ width: 816, height: 104, flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 20, borderBottom: '1px solid ' + THEME.line }}>
+          <Box style={{ width: 72 }}>
+            <Text style={{ fontSize: 28, color: THEME.accent, ...FONT.title }}>{s.no}</Text>
+          </Box>
+          <Box style={{ width: 700 }}>
+            <Text style={{ fontSize: 22, color: THEME.ink, ...FONT.title }}>{s.title}</Text>
+            <Box style={{ height: 6 }} />
+            <Text style={{ fontSize: 18, lineHeight: 1.4, color: THEME.muted, ...FONT.body }}>{s.desc}</Text>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  </Box>
+  <Foot page="04" />
+</Slide>

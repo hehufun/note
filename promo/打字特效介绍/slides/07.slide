@@ -1,0 +1,9 @@
+<Slide visual={false} style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Text style={{ position: 'absolute', left: 60, top: 180, fontSize: 68, color: THEME.ink, ...FONT.title }}>不提效，但很爽。</Text>
+  <Box style={{ position: 'absolute', left: 60, top: 300, width: 1160 }}>
+    <Text style={{ fontSize: 24, color: THEME.muted, ...FONT.body }}>网页版 · Windows 桌面版 · 三种模式 · 全参数可调</Text>
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 400, width: 1160, height: 1, background: THEME.line }} />
+  <Text style={{ position: 'absolute', left: 60, top: 440, fontSize: 22, color: THEME.accent, ...FONT.title }}>打字特效 V5.17 · GitHub / note</Text>
+  <Text style={{ position: 'absolute', left: 60, top: 490, fontSize: 18, color: THEME.muted, ...FONT.body }}>免管理员权限 · 零外部 crate · 单文件 exe</Text>
+</Slide>

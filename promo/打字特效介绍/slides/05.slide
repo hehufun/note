@@ -1,0 +1,23 @@
+const MODES = [
+  { name: '光环', tag: '默认', desc: '粒子与光环从光标位置炸开，连击越高越密；适合日常挂着，不抢注意力' },
+  { name: '打地鼠', tag: '最出片', desc: '一字一只地鼠冒在光标右侧，脑袋顶着刚打的字，充气锤「叽」一下敲下去' },
+  { name: '对线', tag: '手绘涂鸦', desc: '井号、感叹号、问号、星号沿圆周均匀炸散，不聚团、不弹 emoji' }
+];
+<Slide style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Head kicker="04 / 玩法" title="三种模式，风格差得很远" />
+  <Box style={{ position: 'absolute', left: 60, top: 189, width: 1160, height: 350, flexDirection: 'row', gap: 16 }}>
+    {MODES.map((m, i) => (
+      <Box key={i} style={{ width: i === 0 ? 420 : i === 1 ? 352 : 356, height: 350, padding: 28, background: i === 1 ? THEME.soft : THEME.bg, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+        <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>{m.tag}</Text>
+        <Box style={{ height: 12 }} />
+        <Text style={{ fontSize: 32, color: i === 1 ? THEME.accent : THEME.ink, ...FONT.title }}>{m.name}</Text>
+        <Box style={{ height: 24 }} />
+        <Text style={{ fontSize: 20, lineHeight: 1.6, color: THEME.ink, ...FONT.body }}>{m.desc}</Text>
+      </Box>
+    ))}
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 563, width: 1160, height: 64, paddingLeft: 28, justifyContent: 'center', borderTop: '1px solid ' + THEME.line }}>
+    <Text style={{ fontSize: 20, color: THEME.muted, ...FONT.body }}>声效：柔润 / 清脆 / 复古 / 无声音；连击 16 起叠五声音阶，52 与 76 触发琵琶上行琶音</Text>
+  </Box>
+  <Foot page="05" />
+</Slide>

@@ -1,0 +1,15 @@
+<Slide visual={false} style={{ width: 1280, height: 720, background: THEME.deep, padding: 60 }}>
+  <Box bleed style={{ position: 'absolute', left: 720, top: -120, width: 720, height: 720, borderRadius: 360, background: 'radial-gradient(circle, rgba(23,94,236,0.42) 0%, rgba(0,54,216,0.12) 48%, rgba(11,27,58,0) 72%)' }} />
+  <Box bleed style={{ position: 'absolute', left: -180, top: 420, width: 640, height: 480, borderRadius: 320, background: 'radial-gradient(circle, rgba(143,189,245,0.22) 0%, rgba(11,27,58,0) 70%)' }} />
+  <Box style={{ position: 'absolute', left: 60, top: 150, width: 1000 }}>
+    <Text style={{ fontSize: 16, color: THEME.softBlue, ...FONT.body }}>PERSONAL PROJECT · 2027</Text>
+    <Box style={{ height: 24 }} />
+    <Text style={{ fontSize: 104, lineHeight: 1.15, color: THEME.onDeep, ...FONT.title }}>打字特效</Text>
+    <Box style={{ height: 28 }} />
+    <Text style={{ fontSize: 28, color: THEME.softBlue, ...FONT.body }}>V5.17 · 网页版 + Windows 桌面版</Text>
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 580, width: 1000, height: 1, background: 'rgba(143,189,245,0.35)' }} />
+  <Box style={{ position: 'absolute', left: 60, top: 604, width: 1000 }}>
+    <Text style={{ fontSize: 22, color: THEME.onDeep, ...FONT.body }}>让敲键盘这件事，本身变得有点爽</Text>
+  </Box>
+</Slide>

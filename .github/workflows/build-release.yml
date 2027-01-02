@@ -1,0 +1,46 @@
+name: Build firetype.exe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: 读取版本号
+        id: ver
+        shell: pwsh
+        run: |
+          $toml = Get-Content typing-fx-demo/Cargo.toml -Raw
+          $version = [regex]::Match($toml, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if (-not $version) { throw "Cargo.toml 缺少 version" }
+          $short = ($version -split '\.')[0..1] -join '.'
+          "short=$short" >> $env:GITHUB_OUTPUT
+
+      - name: 构建 release
+        run: cargo build --release --manifest-path typing-fx-demo/Cargo.toml
+
+      - name: 准备发布文件
+        shell: pwsh
+        run: |
+          Copy-Item typing-fx-demo/target/release/firetype.exe firetype.exe
+          Copy-Item firetype.exe "firetype ${{ steps.ver.outputs.short }}.exe"
+
+      - name: 发布到 GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ steps.ver.outputs.short }}"
+          $assets = @('firetype.exe', "firetype ${{ steps.ver.outputs.short }}.exe")
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "打字特效 V${{ steps.ver.outputs.short }}" --generate-notes
+          }

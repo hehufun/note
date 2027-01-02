@@ -1,0 +1,4 @@
+=== boot pid=2952 ts=2027-01-01 18:15:41.645 cwd=c:\Users\hehu\Documents\GitHub\note argv=C:\Users\hehu\.workbuddy\binaries\node\versions\22.23.4-6\node_modules\@tencent\slidep\dist\index.js create C:/Users/hehu/Documents/GitHub/note/打字特效介绍/打字特效介绍.pptx ===
+[2027-01-01 18:15:41.644] [INFO ] [pid=2952] [editor-client] open send url=http://127.0.0.1:39099/t/38faf44f3b43e25a6c773a5ea7b059c4c6462bd4dcbefaf03a77bfd45a3fcf99/localapi/open filePath=C:\Users\hehu\Documents\GitHub\note\打字特效介绍\打字特效介绍.pptx
+[2027-01-01 18:15:41.811] [INFO ] [pid=2952] [editor-client] open ok fileId=82749415 fileType=slide filePath=C:\Users\hehu\Documents\GitHub\note\打字特效介绍\打字特效介绍.pptx ms=163
+[2027-01-01 18:15:41.819] [INFO ] [pid=2952] [mcp] mcp:slide_get_info response ms=5

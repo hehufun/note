@@ -14,7 +14,8 @@ mod dwrite_emoji;
 use sw_render::{FxItem, SwRenderer, sw_upload_sprite};
 use dwrite_emoji::DwriteEmoji;
 
-mod toast;
+mod autostart;
+mod tray_promote;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -173,6 +174,7 @@ const WM_APP_FONT: u32 = 0x8006;
 const WM_APP_SOUND: u32 = 0x8007;
 const WM_APP_MOUSE: u32 = 0x8008;
 const WM_APP_WPM: u32 = 0x8009;
+const WM_APP_AUTOSTART: u32 = 0x8016;
 const PM_REMOVE: u32 = 0x0001;
 const WS_POPUP: u32 = 0x8000_0000;
 const WS_EX_LAYERED: u32 = 0x0008_0000;
@@ -573,11 +575,10 @@ fn make_pipa_arpeggio() -> Vec<Voice> {
 
 fn push_audio_ev(voices: &mut Vec<Voice>, ev: u32) {
     if ev == AUDIO_CHORD {
-        if PIP_A.load(Ordering::Relaxed) {
-            for v in make_pipa_arpeggio() {
-                if voices.len() >= MAX_VOICES { voices.remove(0); }
-                voices.push(v);
-            }
+        // 是否触发由里程碑处统一判定；此处只负责播放，供菜单悬停试听复用
+        for v in make_pipa_arpeggio() {
+            if voices.len() >= MAX_VOICES { voices.remove(0); }
+            voices.push(v);
         }
     } else if ev >= AUDIO_PREVIEW_BASE && ev <= AUDIO_PREVIEW_BASE + 2 {
         if voices.len() >= MAX_VOICES { voices.remove(0); }
@@ -847,13 +848,23 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
 static MOUSE_WATCH_HW: AtomicUsize = AtomicUsize::new(0);
 
+/// 点击落在任务栏（含托盘图标）时不产生鼠标特效，避免遮住托盘交互
+unsafe fn on_taskbar(pt: &POINT) -> bool {
+    let cls = "Shell_TrayWnd\0".encode_utf16().collect::<Vec<u16>>();
+    let tray = FindWindowW(cls.as_ptr(), null());
+    if tray.is_null() { return false; }
+    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if GetWindowRect(tray, &mut rc) == 0 { return false; }
+    pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom
+}
+
 /// PowerToys Mouse Highlighter 式监听：低级鼠标钩子装在**独立线程**，回调只做一次
 /// PostMessage 并立即 CallNextHookEx，不拦截、不绘图、不等主线程 → 动画与菜单都不卡鼠标。
 unsafe extern "system" fn mouse_watch_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION {
         let ms = &*(lparam as *const MSLLHOOKSTRUCT);
-        if wparam == WM_LBUTTONDOWN as usize || wparam == WM_RBUTTONDOWN as usize
-            || wparam == WM_MBUTTONDOWN as usize {
+        if (wparam == WM_LBUTTONDOWN as usize || wparam == WM_RBUTTONDOWN as usize
+            || wparam == WM_MBUTTONDOWN as usize) && !on_taskbar(&ms.pt) {
             let main = HW.load(Ordering::Relaxed) as HWND;
             if !main.is_null() && ACTIVE.load(Ordering::Relaxed)
                 && MOUSE_FX.load(Ordering::Relaxed) != 0 {
@@ -988,7 +999,7 @@ pub enum MenuPreview {
     Halo, Mole, Versus,
     MouseRays, MouseRing, MouseBoth,
     Size(u32), Cap(u32), Pile,
-    Sound(u32), Demo,
+    Sound(u32), Chord, Demo,
 }
 
 static MENU_OPEN: AtomicBool = AtomicBool::new(false);
@@ -1001,6 +1012,53 @@ struct FrameCtx {
     audio: mpsc::Sender<u32>,
 }
 static FRAME_CTX: AtomicPtr<FrameCtx> = AtomicPtr::new(null_mut());
+
+/// 菜单与消息循环共用的 WM_APP_* 状态副作用。
+/// 主循环只处理队列消息、不 DispatchMessageW，故由 wnd_proc 同步执行，保证菜单重开时勾选与效果即时一致。
+unsafe fn apply_app_msg(msg: u32) {
+    let p = FRAME_CTX.load(Ordering::Relaxed);
+    if p.is_null() { return; }
+    let c = &mut *p;
+    match msg {
+        WM_APP_WPM => {
+            if !WPM_ON.load(Ordering::Relaxed) {
+                (*c.state).wpm_times.clear();
+                (*c.state).wpm_last = None;
+                (*c.state).clean = true;
+                let _ = c.audio.send(AUDIO_PAUSE);
+                (*c.render).hide();
+                (*c.badge).hide();
+            }
+        }
+        WM_APP_TEST_SOUND => {
+            if sound_on() {
+                let _ = c.audio.send(((12u32 & 0xFFF) << 20) | 0x41);
+            }
+        }
+        WM_APP_SOUND => {
+            let _ = c.audio.send(if sound_on() { AUDIO_RESUME } else { AUDIO_PAUSE });
+        }
+        WM_APP_DEMO => { run_demo(&mut *c.state, &mut *c.cache, &c.audio, None); }
+        WM_APP_CLEAR => {
+            let s = &mut *c.state;
+            s.sparks.clear(); s.waves.clear(); s.particles.clear();
+            s.moles.clear(); s.taunts.clear();
+            s.spotlight = None; s.combo = 0; s.tier = 0; s.clean = true;
+            (*c.render).hide();
+        }
+        WM_APP_PILE => {
+            if !PILE.load(Ordering::Relaxed) { (*c.state).clear_pile(); }
+        }
+        WM_APP_SIZE => { (*c.state).clear_pile(); }
+        WM_APP_FONT => {
+            (*c.cache).set_font_level(FONT_LEVEL.load(Ordering::Relaxed));
+            (*c.state).particles.clear();
+            (*c.state).clear_pile();
+            (*c.render).hide();
+        }
+        _ => {}
+    }
+}
 
 /// 菜单打开期间由 WM_TIMER(2) 驱动，动画照常渲染
 unsafe fn menu_tick() {
@@ -1330,11 +1388,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             0
         }
         WM_APP_TRAY => {
-            if lparam as u32 == WM_LBUTTONUP {
-                PostMessageW(hwnd, WM_APP_TOGGLE, 0, 0);
-            } else if lparam as u32 == WM_RBUTTONUP {
-                tray_menu::show_tray_menu(hwnd);
+            // 菜单打开期间忽略后续托盘点击，防止 TrackPopupMenu 模态循环重入导致动画停摆
+            if !MENU_OPEN.load(Ordering::Relaxed) {
+                if lparam as u32 == WM_LBUTTONUP {
+                    PostMessageW(hwnd, WM_APP_TOGGLE, 0, 0);
+                } else if lparam as u32 == WM_RBUTTONUP {
+                    tray_menu::show_tray_menu(hwnd);
+                }
             }
+            0
+        }
+        // 菜单命令通过 SendMessageW 同步下发，必须在此执行，否则落入 DefWindowProcW 被丢弃
+        WM_APP_WPM | WM_APP_TEST_SOUND | WM_APP_SOUND | WM_APP_DEMO
+        | WM_APP_CLEAR | WM_APP_PILE | WM_APP_SIZE | WM_APP_FONT => {
+            apply_app_msg(msg);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -1773,13 +1840,12 @@ unsafe fn set_tray_state(nid: &mut NOTIFYICONDATAW, on: bool, icons: (*mut c_voi
     Shell_NotifyIconW(NIM_MODIFY, nid);
 }
 
-/// 连击里程碑：切换托盘图标、悬停提示并弹系统通知
+/// 连击里程碑：只在任务栏托盘切换图标与悬停提示，不弹系统通知
 unsafe fn show_milestone(nid: &mut NOTIFYICONDATAW, ms_icons: &[Option<TrayIcon>; 3], combo: u32) {
     let idx = if combo >= COMBO_CAP { 2 } else if combo >= LV2 { 1 } else { 0 };
     let Some(ic) = &ms_icons[idx] else { return; };
     nid.hIcon = ic.hicon;
     let emoji = ["✨", "🔥", "🏆"][idx];
-    toast::show(emoji);
     let tip: Vec<u16> = format!("打字特效 {}\n连击 {} {}\0", APP_VERSION, combo, emoji)
         .encode_utf16().collect();
     for (d, s) in nid.szTip.iter_mut().zip(tip.iter()) { *d = *s; }
@@ -1975,12 +2041,13 @@ impl FxState {
         self.clean = false;
         let mask = MOUSE_FX.load(Ordering::Relaxed);
         let col = mouse_palette(btn);
+        let scale = size_scale().max(0.75);
         if mask & 1 != 0 {
             let n = if btn == 2 { 24 } else { 20 };
             for k in 0..n {
                 let a = k as f32 * std::f32::consts::TAU / n as f32
                       + (self.f01() - 0.5) * 0.18;
-                let d = 7.0 + self.f01() * 5.0;
+                let d = (7.0 + self.f01() * 5.0) * scale;
                 let decay = 0.016 + self.f01() * 0.008;
                 self.particles.push(Particle {
                     bx: x, by: y, x: 0.0, y: 0.0, px: 0.0, py: 0.0,
@@ -1995,12 +2062,12 @@ impl FxState {
                 self.drop_particle(idx);
             }
             self.sparks.push(Spark { bx: x, by: y, life: 0.65,
-                color: [255, 255, 255], rad: 10.0, mouse: false });
+                color: [255, 255, 255], rad: 10.0 * scale, mouse: false });
             self.waves.push(Wave { bx: x, by: y, r: 5.0,
-                vr: if btn == 2 { 3.4 } else { 2.6 }, life: 0.75, color: col });
+                vr: (if btn == 2 { 3.4 } else { 2.6 }) * scale, life: 0.75, color: col });
         }
         if mask & 2 != 0 {
-            let rad = match btn { 1 => 62.0, 2 => 72.0, _ => 52.0 };
+            let rad = match btn { 1 => 62.0, 2 => 72.0, _ => 52.0 } * scale;
             self.sparks.push(Spark { bx: x, by: y, life: 0.9, color: col,
                 rad, mouse: true });
         }
@@ -2188,10 +2255,10 @@ impl FxState {
         }
     }
 
-    fn add_rays(&mut self, x: f32, y: f32, n: usize, col: [u8; 3]) {
+    fn add_rays(&mut self, x: f32, y: f32, n: usize, col: [u8; 3], scale: f32) {
         for k in 0..n {
             let a = k as f32 * std::f32::consts::TAU / n as f32 + (self.f01() - 0.5) * 0.18;
-            let d = 7.0 + self.f01() * 5.0;
+            let d = (7.0 + self.f01() * 5.0) * scale;
             let decay = 0.016 + self.f01() * 0.008;
             self.particles.push(Particle {
                 bx: x, by: y, x: 0.0, y: 0.0, px: 0.0, py: 0.0,
@@ -2239,8 +2306,8 @@ impl FxState {
         match pv {
             MenuPreview::Halo => {
                 self.add_emoji_burst(x, y, 3, 32.0 * scale, cache, false);
-                self.add_rays(x, y, 6, col);
-                self.waves.push(Wave { bx: x, by: y, r: 5.0, vr: 3.6,
+                self.add_rays(x, y, 6, col, scale);
+                self.waves.push(Wave { bx: x, by: y, r: 5.0, vr: 3.6 * scale,
                     life: 0.9, color: fx_palette(false, false, true) });
             }
             MenuPreview::Mole => {
@@ -2265,30 +2332,36 @@ impl FxState {
                 }
             }
             MenuPreview::MouseRays => {
-                self.add_rays(x, y, 14, col);
+                self.add_rays(x, y, 14, col, scale);
                 self.sparks.push(Spark { bx: x, by: y, life: 0.65,
-                    color: [255, 255, 255], rad: 10.0, mouse: false });
+                    color: [255, 255, 255], rad: 10.0 * scale, mouse: false });
+                self.waves.push(Wave { bx: x, by: y, r: 5.0, vr: 2.6 * scale,
+                    life: 0.75, color: col });
             }
             MenuPreview::MouseRing => {
                 self.sparks.push(Spark { bx: x, by: y, life: 0.9, color: col,
-                    rad: 52.0, mouse: true });
-                self.waves.push(Wave { bx: x, by: y, r: 5.0, vr: 2.6, life: 0.75, color: col });
+                    rad: 52.0 * scale, mouse: true });
+                self.waves.push(Wave { bx: x, by: y, r: 5.0, vr: 2.6 * scale, life: 0.75, color: col });
             }
             MenuPreview::MouseBoth => {
                 self.preview_once(MenuPreview::MouseRays, x, y, cache, audio);
                 self.sparks.push(Spark { bx: x, by: y, life: 0.9, color: col,
-                    rad: 52.0, mouse: true });
+                    rad: 52.0 * scale, mouse: true });
             }
             MenuPreview::Size(l) => {
                 let mul = SIZE_SCALES[l as usize];
-                let s = if mul == 0.0 { scale } else { mul };
+                let s = if mul == 0.0 { scale } else { mul.max(0.75) };
                 let sz = 18.0 + 26.0 * s.min(2.2);
                 self.add_emoji_burst(x, y, 2, sz, cache, false);
+                // 同一档位同时预览鼠标四射与光圈
+                self.add_rays(x, y, 12, col, s);
+                self.sparks.push(Spark { bx: x, by: y, life: 0.9, color: col,
+                    rad: 52.0 * s, mouse: true });
             }
             MenuPreview::Cap(l) => {
                 let lv = if l == 0 { auto_cap_level() } else { l.min(5) };
                 let n = [8, 16, 28, 44, 64][lv.saturating_sub(1).min(4) as usize];
-                self.add_rays(x, y, n, col);
+                self.add_rays(x, y, n, col, scale);
                 self.sparks.push(Spark { bx: x, by: y, life: 0.7, color: col,
                     rad: 24.0, mouse: false });
             }
@@ -2303,6 +2376,10 @@ impl FxState {
                     let _ = audio.send(AUDIO_RESUME);
                     let _ = audio.send(AUDIO_PREVIEW_BASE + l);
                 }
+            }
+            MenuPreview::Chord => {
+                let _ = audio.send(AUDIO_RESUME);
+                let _ = audio.send(AUDIO_CHORD);
             }
             MenuPreview::Demo => {
                 run_demo(self, cache, audio, Some((x, y)));
@@ -3046,6 +3123,7 @@ unsafe fn process_message(
             AUTO_FRAME_MS.store(refresh_frame_ms(), Ordering::Relaxed);
             if !MENU_OPEN.load(Ordering::Relaxed) { raise_topmost(msg.hwnd); }
             badge.raise();
+            tray_promote::tick();
             return true;
         }
         WM_APP_SOUND => {
@@ -3070,12 +3148,22 @@ unsafe fn process_message(
             state.clean = true;
             render.hide();
         }
+        WM_APP_AUTOSTART => {
+            // 实际切换已在菜单命令中同步完成，此处仅刷新托盘提示
+            let on = autostart::is_autostart();
+            let tip: Vec<u16> = format!(
+                "打字特效 {}\n{}\0", APP_VERSION,
+                if on { "已开机自启 ✅" } else { "已取消自启 ⏸️" }
+            ).encode_utf16().collect();
+            for (d, s) in nid.szTip.iter_mut().zip(tip.iter()) { *d = *s; }
+            Shell_NotifyIconW(NIM_MODIFY, nid);
+            *tray_flash = Some(Instant::now());
+        }
         WM_APP_TOGGLE => {
             let on = !ACTIVE.load(Ordering::Relaxed);
             ACTIVE.store(on, Ordering::Relaxed);
             *tray_flash = None;
             set_tray_state(nid, on, icons);
-            toast::show(if on { "✅" } else { "⏸️" });
             if on {
                 let _ = audio_tx.send(if sound_on() { AUDIO_RESUME } else { AUDIO_PAUSE });
             } else {
@@ -3142,9 +3230,6 @@ unsafe fn close_previous_instances() {
     }
 }
 
-/// Toast 点击激活回调：不再打开设置窗口，右键托盘即可呼出菜单
-extern "C" fn on_toast_activated() {}
-
 fn main() {
     unsafe { close_previous_instances(); }
     let st = load_settings();
@@ -3159,7 +3244,7 @@ fn main() {
     MOUSE_FX.store(st.mouse_fx, Ordering::Relaxed);
     FEEL.store(st.feel, Ordering::Relaxed);
     CHAOS_COLOR.store(st.chaos, Ordering::Relaxed);
-    unsafe { CoInitializeEx(null_mut(), 0); apply_window_theme(is_dark()); toast::init(on_toast_activated); }
+    unsafe { CoInitializeEx(null_mut(), 0); apply_window_theme(is_dark()); }
     let _ = system_font_names(); // 预热字体列表，托盘右键菜单首次展开即可秒显
 
     unsafe {
@@ -3223,6 +3308,7 @@ fn main() {
         let tip = tray_tip(ACTIVE.load(Ordering::Relaxed));
         for (d, s) in nid.szTip.iter_mut().zip(tip.iter()) { *d = *s; }
         Shell_NotifyIconW(NIM_ADD, &nid);
+        tray_promote::tick();
 
         // 键速标徽独立分层窗口；创建失败时直接退出，避免空句柄
         BADGE_LOCK.store(st.badge_lock, Ordering::Relaxed);
@@ -3276,7 +3362,6 @@ fn main() {
         };
         FRAME_CTX.store(&mut ctx as *mut FrameCtx, Ordering::Relaxed);
         SetTimer(hwnd, 1, 1000, null_mut());
-        toast::show("🔥");
         let mut msg: MSG = zeroed();
         let mut state_was_dirty = true;
         let prof = std::env::var_os("TYPINGFX_PROF").is_some();

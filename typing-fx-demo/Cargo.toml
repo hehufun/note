@@ -1,10 +1,10 @@
 [package]
 name = "typing-fx-demo"
-version = "5.17.0"
+version = "5.36.0"
 edition = "2021"
 
 [[bin]]
-name = "打字特效2"
+name = "firetype"
 path = "src/main.rs"
 
 [profile.release]

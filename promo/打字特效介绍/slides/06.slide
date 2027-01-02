@@ -1,0 +1,19 @@
+<Slide style={{ width: 1280, height: 720, background: THEME.deep, padding: 60 }}>
+  <Text style={{ position: 'absolute', left: 60, top: 60, fontSize: 14, color: THEME.softBlue, ...FONT.body }}>05 / 工程取舍</Text>
+  <Box style={{ position: 'absolute', left: 60, top: 130, width: 1160, flexDirection: 'row', alignItems: 'flex-end' }}>
+    <Text style={{ fontSize: 128, lineHeight: 1, color: THEME.onDeep, ...FONT.title }}>100</Text>
+    <Box style={{ width: 24 }} />
+    <Text style={{ fontSize: 24, color: THEME.softBlue, ...FONT.body }}>fps 左右 · 160 档实测</Text>
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 310, width: 1160 }}>
+    <Text style={{ fontSize: 22, lineHeight: 1.6, color: THEME.onDeep, ...FONT.body }}>
+      帧率档位给到 自动 / 60 / 160 / 320，自动档读主屏刷新率，把帧间隔限制在 3–16 毫秒并每秒重采样。<br />
+      瓶颈不在粒子计算，而在 UpdateLayeredWindow：耗时与窗口像素面积成正比，约 0.5 毫秒每百万像素。<br />
+      粒子飞散把包围盒撑到接近整个虚拟桌面，6 毫秒预算装不下约 10 毫秒的上传。
+    </Text>
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 520, width: 1160, height: 72, paddingLeft: 28, background: THEME.accent, borderRadius: 8, justifyContent: 'center' }}>
+    <Text style={{ fontSize: 22, color: THEME.onDeep, ...FONT.body }}>窗口每帧收紧到活跃粒子包围盒，画面空了立刻隐藏 —— 想跑得快，先学会少画</Text>
+  </Box>
+  <Text style={{ position: 'absolute', left: 60, top: 616, fontSize: 14, color: THEME.softBlue, ...FONT.body }}>结论：分层窗口的像素面积，比粒子数量更早决定帧率上限</Text>
+</Slide>

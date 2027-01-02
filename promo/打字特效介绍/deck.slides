@@ -1,0 +1,196 @@
+// === DECK: 打字特效介绍.pptx ===
+// === EXPECTED_PAGES: 7 ===
+
+// === FILE: slides/_components.slidex ===
+export const THEME = {
+  bg: '#FFFFFF', ink: '#12377F', accent: '#175EEC', soft: '#E0ECFA',
+  line: '#C9DCF5', deep: '#0B1B3A', onDeep: '#FFFFFF',
+  muted: '#4B6A9B', accentT: '#0036D8', softBlue: '#8FBDF5'
+};
+export const FONT = {
+  title: { fontFamily: 'Source Han Sans SC', eaFontFamily: 'Source Han Sans SC', fontWeight: 700 },
+  body: { fontFamily: 'Source Han Sans SC', eaFontFamily: 'Source Han Sans SC', fontWeight: 400 }
+};
+export const Head = ({ kicker, title }) => (
+  <Box style={{ position: 'absolute', left: 60, top: 60, width: 1160, height: 108 }}>
+    <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>{kicker}</Text>
+    <Box style={{ height: 14 }} />
+    <Text style={{ fontSize: 36, lineHeight: 1.2, color: THEME.ink, ...FONT.title }}>{title}</Text>
+    <Box style={{ height: 16 }} />
+    <Box style={{ width: 1160, height: 1, background: THEME.line }} />
+  </Box>
+);
+export const Foot = ({ page }) => (
+  <Box style={{ position: 'absolute', left: 60, top: 670, width: 1160, height: 24, flexDirection: 'row', justifyContent: 'space-between' }}>
+    <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>打字特效 V5.17</Text>
+    <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>{page} / 07</Text>
+  </Box>
+);
+
+// === FILE: slides/01.slide ===
+<Slide visual={false} style={{ width: 1280, height: 720, background: THEME.deep, padding: 60 }}>
+  <Box bleed style={{ position: 'absolute', left: 720, top: -120, width: 720, height: 720, borderRadius: 360, background: 'radial-gradient(circle, rgba(23,94,236,0.42) 0%, rgba(0,54,216,0.12) 48%, rgba(11,27,58,0) 72%)' }} />
+  <Box bleed style={{ position: 'absolute', left: -180, top: 420, width: 640, height: 480, borderRadius: 320, background: 'radial-gradient(circle, rgba(143,189,245,0.22) 0%, rgba(11,27,58,0) 70%)' }} />
+  <Box style={{ position: 'absolute', left: 60, top: 150, width: 1000 }}>
+    <Text style={{ fontSize: 16, color: THEME.softBlue, ...FONT.body }}>PERSONAL PROJECT · 2027</Text>
+    <Box style={{ height: 24 }} />
+    <Text style={{ fontSize: 104, lineHeight: 1.15, color: THEME.onDeep, ...FONT.title }}>打字特效</Text>
+    <Box style={{ height: 28 }} />
+    <Text style={{ fontSize: 28, color: THEME.softBlue, ...FONT.body }}>V5.17 · 网页版 + Windows 桌面版</Text>
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 580, width: 1000, height: 1, background: 'rgba(143,189,245,0.35)' }} />
+  <Box style={{ position: 'absolute', left: 60, top: 604, width: 1000 }}>
+    <Text style={{ fontSize: 22, color: THEME.onDeep, ...FONT.body }}>让敲键盘这件事，本身变得有点爽</Text>
+  </Box>
+</Slide>
+
+// === FILE: slides/02.slide ===
+<Slide style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Head kicker="01 / 定位" title="同一套特效，两种形态" />
+  <Box style={{ position: 'absolute', left: 60, top: 189, width: 1160, height: 440, flexDirection: 'row', gap: 24 }}>
+    <Box style={{ width: 620, height: 440, padding: 32, background: THEME.soft, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+      <Text style={{ fontSize: 26, color: THEME.ink, ...FONT.title }}>网页版 · 记事本内嵌</Text>
+      <Box style={{ height: 24 }} />
+      <Text style={{ fontSize: 20, lineHeight: 1.6, color: THEME.ink, ...FONT.body }}>
+        浏览器原生实现：彩虹跑马灯、光标粒子、连击分级、全屏爆炸<br />
+        五类敲击音色由 Web Audio 现场合成，不加载音频文件<br />
+        特效脚本首帧后按需加载，默认关闭，右侧热区开关<br />
+        界面不用自然语言文字，全靠 emoji 保持语言中立<br />
+        hash 路由即笔记路径，本地存储加云端同步
+      </Text>
+    </Box>
+    <Box style={{ width: 516, height: 440, padding: 32, background: THEME.bg, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+      <Text style={{ fontSize: 26, color: THEME.accent, ...FONT.title }}>桌面版 · Windows 全局</Text>
+      <Box style={{ height: 24 }} />
+      <Text style={{ fontSize: 20, lineHeight: 1.6, color: THEME.ink, ...FONT.body }}>
+        Rust 单文件 exe，零外部 crate<br />
+        低级键盘钩子，免管理员权限、免 DLL 注入<br />
+        微信、浏览器、编辑器里打字都能触发<br />
+        三套模式、三档声效、菜单悬停实时预览<br />
+        参数持久化到 settings.txt，键速标徽可拖动
+      </Text>
+    </Box>
+  </Box>
+  <Foot page="02" />
+</Slide>
+
+// === FILE: slides/03.slide ===
+const TIERS = [
+  { lv: 'LV0', range: '连击 < 46', title: '粒子与敲击声', desc: '光标处喷彩色火花；删除为红橙碎片下坠；字符、空格、回车、删除、粘贴各有一套合成音色' },
+  { lv: 'LV1', range: '连击 ≥ 46', title: '挤压与闪动', desc: '卡片轻微挤压回弹并闪白；回车连击切换为炫彩闪动；音色开始叠加五声音阶泛音' },
+  { lv: 'LV2', range: '连击 ≥ 96', title: '页面颤抖', desc: '整页高频微抖，粒子数量随连击继续爬升；冲到 166 连击弹出奖杯加星并重新计数' }
+];
+<Slide style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Head kicker="02 / 网页版" title="300 毫秒窗口，三级连击" />
+  <Box style={{ position: 'absolute', left: 60, top: 189, width: 1160, height: 376, gap: 20 }}>
+    {TIERS.map((t, i) => (
+      <Box key={i} style={{ width: 1160, height: 112, flexDirection: 'row', alignItems: 'center', background: i === 2 ? THEME.soft : THEME.bg, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+        <Box style={{ width: 220, paddingLeft: 28 }}>
+          <Text style={{ fontSize: 40, color: i === 2 ? THEME.accent : THEME.ink, ...FONT.title }}>{t.lv}</Text>
+          <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>{t.range}</Text>
+        </Box>
+        <Box style={{ width: 912, paddingRight: 28 }}>
+          <Text style={{ fontSize: 24, color: THEME.ink, ...FONT.title }}>{t.title}</Text>
+          <Box style={{ height: 8 }} />
+          <Text style={{ fontSize: 18, lineHeight: 1.5, color: THEME.muted, ...FONT.body }}>{t.desc}</Text>
+        </Box>
+      </Box>
+    ))}
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 585, width: 1160, height: 60, paddingLeft: 28, background: THEME.accent, borderRadius: 8, justifyContent: 'center' }}>
+    <Text style={{ fontSize: 20, color: THEME.onDeep, ...FONT.body }}>单次变化 ≥ 5 字或删空全文触发全屏爆炸；手停超过 300 毫秒，连击归零</Text>
+  </Box>
+  <Foot page="03" />
+</Slide>
+
+// === FILE: slides/04.slide ===
+const STACK = [
+  { no: '01', title: '全局键盘钩子', desc: 'WH_KEYBOARD_LL 低级钩子捕获按键，不需要管理员权限，也不做 DLL 注入' },
+  { no: '02', title: '软件光栅化分层窗口', desc: '局部分层窗口 + 预乘 BGRA DIB，窗口每帧收缩到活跃粒子包围盒，空闲立刻隐藏' },
+  { no: '03', title: 'DWrite 矢量彩色 emoji', desc: '按尺寸档现渲分色层并缓存，4K 屏放大无损；旋转精灵预降采样 mip' },
+  { no: '04', title: '四级光标定位', desc: 'GetGUIThreadInfo → MapWindowPoints → MSAA OBJID_CARET → 鼠标位置兜底' }
+];
+<Slide style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Head kicker="03 / 桌面版" title="一个 550 KB 的 exe，全局接管键盘" />
+  <Box style={{ position: 'absolute', left: 60, top: 189, width: 1160, height: 440, flexDirection: 'row', gap: 24 }}>
+    <Box style={{ width: 320, height: 440, padding: 28, background: THEME.soft, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+      <Text style={{ fontSize: 96, color: THEME.accent, ...FONT.title }}>550</Text>
+      <Box style={{ height: 4 }} />
+      <Text style={{ fontSize: 20, color: THEME.muted, ...FONT.body }}>KB 单文件 exe</Text>
+      <Box style={{ height: 36 }} />
+      <Text style={{ fontSize: 20, lineHeight: 1.6, color: THEME.ink, ...FONT.body }}>零外部依赖<br />Win32 + DirectWrite<br />托盘常驻，点击暂停或继续</Text>
+    </Box>
+    <Box style={{ width: 816, height: 440, gap: 8 }}>
+      {STACK.map((s, i) => (
+        <Box key={i} style={{ width: 816, height: 104, flexDirection: 'row', alignItems: 'center', paddingLeft: 20, paddingRight: 20, borderBottom: '1px solid ' + THEME.line }}>
+          <Box style={{ width: 72 }}>
+            <Text style={{ fontSize: 28, color: THEME.accent, ...FONT.title }}>{s.no}</Text>
+          </Box>
+          <Box style={{ width: 700 }}>
+            <Text style={{ fontSize: 22, color: THEME.ink, ...FONT.title }}>{s.title}</Text>
+            <Box style={{ height: 6 }} />
+            <Text style={{ fontSize: 18, lineHeight: 1.4, color: THEME.muted, ...FONT.body }}>{s.desc}</Text>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  </Box>
+  <Foot page="04" />
+</Slide>
+
+// === FILE: slides/05.slide ===
+const MODES = [
+  { name: '光环', tag: '默认', desc: '粒子与光环从光标位置炸开，连击越高越密；适合日常挂着，不抢注意力' },
+  { name: '打地鼠', tag: '最出片', desc: '一字一只地鼠冒在光标右侧，脑袋顶着刚打的字，充气锤「叽」一下敲下去' },
+  { name: '对线', tag: '手绘涂鸦', desc: '井号、感叹号、问号、星号沿圆周均匀炸散，不聚团、不弹 emoji' }
+];
+<Slide style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Head kicker="04 / 玩法" title="三种模式，风格差得很远" />
+  <Box style={{ position: 'absolute', left: 60, top: 189, width: 1160, height: 350, flexDirection: 'row', gap: 16 }}>
+    {MODES.map((m, i) => (
+      <Box key={i} style={{ width: i === 0 ? 420 : i === 1 ? 352 : 356, height: 350, padding: 28, background: i === 1 ? THEME.soft : THEME.bg, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+        <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>{m.tag}</Text>
+        <Box style={{ height: 12 }} />
+        <Text style={{ fontSize: 32, color: i === 1 ? THEME.accent : THEME.ink, ...FONT.title }}>{m.name}</Text>
+        <Box style={{ height: 24 }} />
+        <Text style={{ fontSize: 20, lineHeight: 1.6, color: THEME.ink, ...FONT.body }}>{m.desc}</Text>
+      </Box>
+    ))}
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 563, width: 1160, height: 64, paddingLeft: 28, justifyContent: 'center', borderTop: '1px solid ' + THEME.line }}>
+    <Text style={{ fontSize: 20, color: THEME.muted, ...FONT.body }}>声效：柔润 / 清脆 / 复古 / 无声音；连击 16 起叠五声音阶，52 与 76 触发琵琶上行琶音</Text>
+  </Box>
+  <Foot page="05" />
+</Slide>
+
+// === FILE: slides/06.slide ===
+<Slide style={{ width: 1280, height: 720, background: THEME.deep, padding: 60 }}>
+  <Text style={{ position: 'absolute', left: 60, top: 60, fontSize: 14, color: THEME.softBlue, ...FONT.body }}>05 / 工程取舍</Text>
+  <Box style={{ position: 'absolute', left: 60, top: 130, width: 1160, flexDirection: 'row', alignItems: 'flex-end' }}>
+    <Text style={{ fontSize: 128, lineHeight: 1, color: THEME.onDeep, ...FONT.title }}>100</Text>
+    <Box style={{ width: 24 }} />
+    <Text style={{ fontSize: 24, color: THEME.softBlue, ...FONT.body }}>fps 左右 · 160 档实测</Text>
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 310, width: 1160 }}>
+    <Text style={{ fontSize: 22, lineHeight: 1.6, color: THEME.onDeep, ...FONT.body }}>
+      帧率档位给到 自动 / 60 / 160 / 320，自动档读主屏刷新率，把帧间隔限制在 3–16 毫秒并每秒重采样。<br />
+      瓶颈不在粒子计算，而在 UpdateLayeredWindow：耗时与窗口像素面积成正比，约 0.5 毫秒每百万像素。<br />
+      粒子飞散把包围盒撑到接近整个虚拟桌面，6 毫秒预算装不下约 10 毫秒的上传。
+    </Text>
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 520, width: 1160, height: 72, paddingLeft: 28, background: THEME.accent, borderRadius: 8, justifyContent: 'center' }}>
+    <Text style={{ fontSize: 22, color: THEME.onDeep, ...FONT.body }}>窗口每帧收紧到活跃粒子包围盒，画面空了立刻隐藏 —— 想跑得快，先学会少画</Text>
+  </Box>
+  <Text style={{ position: 'absolute', left: 60, top: 616, fontSize: 14, color: THEME.softBlue, ...FONT.body }}>结论：分层窗口的像素面积，比粒子数量更早决定帧率上限</Text>
+</Slide>
+
+// === FILE: slides/07.slide ===
+<Slide visual={false} style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Text style={{ position: 'absolute', left: 60, top: 180, fontSize: 68, color: THEME.ink, ...FONT.title }}>不提效，但很爽。</Text>
+  <Box style={{ position: 'absolute', left: 60, top: 300, width: 1160 }}>
+    <Text style={{ fontSize: 24, color: THEME.muted, ...FONT.body }}>网页版 · Windows 桌面版 · 三种模式 · 全参数可调</Text>
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 400, width: 1160, height: 1, background: THEME.line }} />
+  <Text style={{ position: 'absolute', left: 60, top: 440, fontSize: 22, color: THEME.accent, ...FONT.title }}>打字特效 V5.17 · GitHub / note</Text>
+  <Text style={{ position: 'absolute', left: 60, top: 490, fontSize: 18, color: THEME.muted, ...FONT.body }}>免管理员权限 · 零外部 crate · 单文件 exe</Text>
+</Slide>

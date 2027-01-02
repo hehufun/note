@@ -1,0 +1,27 @@
+const TIERS = [
+  { lv: 'LV0', range: '连击 < 46', title: '粒子与敲击声', desc: '光标处喷彩色火花；删除为红橙碎片下坠；字符、空格、回车、删除、粘贴各有一套合成音色' },
+  { lv: 'LV1', range: '连击 ≥ 46', title: '挤压与闪动', desc: '卡片轻微挤压回弹并闪白；回车连击切换为炫彩闪动；音色开始叠加五声音阶泛音' },
+  { lv: 'LV2', range: '连击 ≥ 96', title: '页面颤抖', desc: '整页高频微抖，粒子数量随连击继续爬升；冲到 166 连击弹出奖杯加星并重新计数' }
+];
+<Slide style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Head kicker="02 / 网页版" title="300 毫秒窗口，三级连击" />
+  <Box style={{ position: 'absolute', left: 60, top: 189, width: 1160, height: 376, gap: 20 }}>
+    {TIERS.map((t, i) => (
+      <Box key={i} style={{ width: 1160, height: 112, flexDirection: 'row', alignItems: 'center', background: i === 2 ? THEME.soft : THEME.bg, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+        <Box style={{ width: 220, paddingLeft: 28 }}>
+          <Text style={{ fontSize: 40, color: i === 2 ? THEME.accent : THEME.ink, ...FONT.title }}>{t.lv}</Text>
+          <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>{t.range}</Text>
+        </Box>
+        <Box style={{ width: 912, paddingRight: 28 }}>
+          <Text style={{ fontSize: 24, color: THEME.ink, ...FONT.title }}>{t.title}</Text>
+          <Box style={{ height: 8 }} />
+          <Text style={{ fontSize: 18, lineHeight: 1.5, color: THEME.muted, ...FONT.body }}>{t.desc}</Text>
+        </Box>
+      </Box>
+    ))}
+  </Box>
+  <Box style={{ position: 'absolute', left: 60, top: 585, width: 1160, height: 60, paddingLeft: 28, background: THEME.accent, borderRadius: 8, justifyContent: 'center' }}>
+    <Text style={{ fontSize: 20, color: THEME.onDeep, ...FONT.body }}>单次变化 ≥ 5 字或删空全文触发全屏爆炸；手停超过 300 毫秒，连击归零</Text>
+  </Box>
+  <Foot page="03" />
+</Slide>

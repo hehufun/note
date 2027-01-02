@@ -1,0 +1,28 @@
+<Slide style={{ width: 1280, height: 720, background: THEME.bg, padding: 60 }}>
+  <Head kicker="01 / 定位" title="同一套特效，两种形态" />
+  <Box style={{ position: 'absolute', left: 60, top: 189, width: 1160, height: 440, flexDirection: 'row', gap: 24 }}>
+    <Box style={{ width: 620, height: 440, padding: 32, background: THEME.soft, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+      <Text style={{ fontSize: 26, color: THEME.ink, ...FONT.title }}>网页版 · 记事本内嵌</Text>
+      <Box style={{ height: 24 }} />
+      <Text style={{ fontSize: 20, lineHeight: 1.6, color: THEME.ink, ...FONT.body }}>
+        浏览器原生实现：彩虹跑马灯、光标粒子、连击分级、全屏爆炸<br />
+        五类敲击音色由 Web Audio 现场合成，不加载音频文件<br />
+        特效脚本首帧后按需加载，默认关闭，右侧热区开关<br />
+        界面不用自然语言文字，全靠 emoji 保持语言中立<br />
+        hash 路由即笔记路径，本地存储加云端同步
+      </Text>
+    </Box>
+    <Box style={{ width: 516, height: 440, padding: 32, background: THEME.bg, borderRadius: 8, border: '1px solid ' + THEME.line }}>
+      <Text style={{ fontSize: 26, color: THEME.accent, ...FONT.title }}>桌面版 · Windows 全局</Text>
+      <Box style={{ height: 24 }} />
+      <Text style={{ fontSize: 20, lineHeight: 1.6, color: THEME.ink, ...FONT.body }}>
+        Rust 单文件 exe，零外部 crate<br />
+        低级键盘钩子，免管理员权限、免 DLL 注入<br />
+        微信、浏览器、编辑器里打字都能触发<br />
+        三套模式、三档声效、菜单悬停实时预览<br />
+        参数持久化到 settings.txt，键速标徽可拖动
+      </Text>
+    </Box>
+  </Box>
+  <Foot page="02" />
+</Slide>

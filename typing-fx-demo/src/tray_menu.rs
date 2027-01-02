@@ -25,7 +25,7 @@ const G_FEEL: u32 = 3;     // 声效
 const G_THEME: u32 = 4;    // 主题
 const G_SIZE: u32 = 5;     // emoji 大小
 const G_CAP: u32 = 6;      // 粒子上限
-const G_CHECKS: u32 = 7;   // 布尔开关（0..7）
+const G_CHECKS: u32 = 7;   // 布尔开关（0..8）
 const G_ACTIONS: u32 = 8;  // 试听/重置/演示/退出
 const G_FPS: u32 = 9;      // 帧率（自动/60/160/320）
 const G_FADE: u32 = 10;    // 消失时间（2/4/6/12秒/不消失/清理屏幕）
@@ -213,38 +213,35 @@ unsafe fn append_submenu(
     }
 }
 
-unsafe fn append_mouse_fx_submenu(parent: HMENU) {
+/// 建一个子菜单并用 build 填充，最后挂到 parent
+unsafe fn append_group(parent: HMENU, title: &str, build: impl FnOnce(HMENU)) {
     let sub = CreatePopupMenu();
     if sub.is_null() { return; }
-    let cur = MOUSE_FX.load(Ordering::Relaxed);
-    append_item(sub, "四射", check_flags(cur & 1 != 0), cmd(G_MOUSE_FX, 0));
-    append_item(sub, "光圈", check_flags(cur & 2 != 0), cmd(G_MOUSE_FX, 1));
-    AppendMenuW(sub, MF_SEPARATOR, 0, null());
-    append_item(sub, "关闭", check_flags(cur & 3 == 0), cmd(G_MOUSE_FX, 2));
-    let text = wide("鼠标点击特效");
+    build(sub);
+    let text = wide(title);
     if AppendMenuW(parent, MF_POPUP, sub as usize, text.as_ptr()) == 0 {
         DestroyMenu(sub);
     }
 }
 
-unsafe fn append_fade_submenu(parent: HMENU) {
-    let sub = CreatePopupMenu();
-    if sub.is_null() { return; }
+unsafe fn fill_mouse_fx_submenu(sub: HMENU) {
+    let cur = MOUSE_FX.load(Ordering::Relaxed);
+    append_item(sub, "四射", check_flags(cur & 1 != 0), cmd(G_MOUSE_FX, 0));
+    append_item(sub, "光圈", check_flags(cur & 2 != 0), cmd(G_MOUSE_FX, 1));
+    AppendMenuW(sub, MF_SEPARATOR, 0, null());
+    append_item(sub, "关闭", check_flags(cur & 3 == 0), cmd(G_MOUSE_FX, 2));
+}
+
+unsafe fn fill_fade_submenu(sub: HMENU) {
     let current = FADE_LEVEL.load(Ordering::Relaxed);
     for (i, label) in ["2秒", "4秒", "6秒", "12秒", "不消失"].iter().enumerate() {
         append_item(sub, label, selected_flags(current, i as u32), cmd(G_FADE, i as u32));
     }
     AppendMenuW(sub, MF_SEPARATOR, 0, null());
     append_item(sub, "清理屏幕", 0, cmd(G_FADE, 5));
-    let text = wide("消失时间");
-    if AppendMenuW(parent, MF_POPUP, sub as usize, text.as_ptr()) == 0 {
-        DestroyMenu(sub);
-    }
 }
 
-unsafe fn append_font_submenu(parent: HMENU) {
-    let sub = CreatePopupMenu();
-    if sub.is_null() { return; }
+unsafe fn fill_font_submenu(sub: HMENU) {
     let current = FONT_LEVEL.load(Ordering::Relaxed);
     let fonts = system_font_names();
     append_item(sub, "emoji（默认）", selected_flags(current, 0), IDM_FONT_BASE);
@@ -252,64 +249,82 @@ unsafe fn append_font_submenu(parent: HMENU) {
         let idx = (i + 1) as u32;
         append_item(sub, name, selected_flags(current, idx), IDM_FONT_BASE + idx);
     }
-    let text = wide("字体");
-    if AppendMenuW(parent, MF_POPUP, sub as usize, text.as_ptr()) == 0 {
-        DestroyMenu(sub);
-    }
 }
 
 unsafe fn append_header(menu: HMENU, label: &str) {
     append_item(menu, label, MF_DISABLED | MF_GRAYED, 0);
 }
 
+/// 方案 C 精简版：主菜单 12 行，尽量扁平化二级项，仅长列表保留三级
 unsafe fn build_menu(menu: HMENU) {
-    append_header(menu, &format!("打字特效 {}", APP_VERSION));
+    append_header(menu, APP_VERSION);
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
     // 勾选即「启动特效」：勾选=运行中，未勾选=已暂停
     append_item(menu, "启动特效", check_flags(ACTIVE.load(Ordering::Relaxed)), cmd(G_TOGGLE, 0));
-    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-
-    // 模式、鼠标点击、emoji 与粒子
-    append_submenu(menu, "模式", &MODE_NAMES,
-        MODE.load(Ordering::Relaxed), cmd(G_MODE, 0));
-    append_mouse_fx_submenu(menu);
-    let size_labels = size_menu_labels();
-    append_submenu(menu, "emoji 大小", &size_labels.iter().map(String::as_str).collect::<Vec<_>>(),
-        SIZE_LEVEL.load(Ordering::Relaxed).min(5), cmd(G_SIZE, 0));
-    let cap_labels = cap_menu_labels();
-    append_submenu(menu, "粒子上限", &cap_labels.iter().map(String::as_str).collect::<Vec<_>>(),
-        CAP_LEVEL.load(Ordering::Relaxed).min(5), cmd(G_CAP, 0));
-    append_font_submenu(menu);
-    append_item(menu, "底部 emoji 堆叠", check_flags(PILE.load(Ordering::Relaxed)), cmd(G_CHECKS, 2));
-    append_item(menu, "连击里程碑", check_flags(MILESTONE.load(Ordering::Relaxed)), cmd(G_CHECKS, 4));
-    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-
-    // 标徽
-    append_item(menu, "键速标徽", check_flags(WPM_ON.load(Ordering::Relaxed)), cmd(G_CHECKS, 0));
-    append_item(menu, "锁定标徽", check_flags(BADGE_LOCK.load(Ordering::Relaxed)), cmd(G_CHECKS, 1));
-    append_item(menu, "重置标徽", 0, cmd(G_ACTIONS, 1));
-    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-
-    // 声效
-    append_submenu(menu, "声效", &FEEL_NAMES,
-        FEEL.load(Ordering::Relaxed), cmd(G_FEEL, 0));
-    append_item(menu, "琵琶音", check_flags(PIP_A.load(Ordering::Relaxed)), cmd(G_CHECKS, 3));
-    append_item(menu, "试听声效", 0, cmd(G_ACTIONS, 0));
-    AppendMenuW(menu, MF_SEPARATOR, 0, null());
-
-    // 整体
-    append_submenu(menu, "帧率", &["自动", "60", "160", "320"],
-        FPS_LEVEL.load(Ordering::Relaxed).min(3), cmd(G_FPS, 0));
-    append_fade_submenu(menu);
-    append_submenu(menu, "主题", &["自动", "深色", "浅色"],
-        THEME.load(Ordering::Relaxed), cmd(G_THEME, 0));
-    append_item(menu, "乱跳配色", check_flags(CHAOS_COLOR.load(Ordering::Relaxed)), cmd(G_CHECKS, 5));
-    append_item(menu, "忽略组合键", check_flags(IGNORE_COMBO.load(Ordering::Relaxed)), cmd(G_CHECKS, 6));
-    append_item(menu, "忽略功能键", check_flags(IGNORE_FKEYS.load(Ordering::Relaxed)), cmd(G_CHECKS, 7));
     append_item(menu, "演示特效", 0, cmd(G_ACTIONS, 2));
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
 
+    // 打字特效：三模式平铺 + 长列表三级 + 堆叠
+    append_group(menu, "打字特效", |sub| {
+        let mode = MODE.load(Ordering::Relaxed);
+        for (i, label) in MODE_NAMES.iter().enumerate() {
+            append_item(sub, label, selected_flags(mode, i as u32), cmd(G_MODE, i as u32));
+        }
+        AppendMenuW(sub, MF_SEPARATOR, 0, null());
+        let size_labels = size_menu_labels();
+        append_submenu(sub, "特效大小", &size_labels.iter().map(String::as_str).collect::<Vec<_>>(),
+            SIZE_LEVEL.load(Ordering::Relaxed).min(5), cmd(G_SIZE, 0));
+        let cap_labels = cap_menu_labels();
+        append_submenu(sub, "粒子上限", &cap_labels.iter().map(String::as_str).collect::<Vec<_>>(),
+            CAP_LEVEL.load(Ordering::Relaxed).min(5), cmd(G_CAP, 0));
+        append_group(sub, "字体", |s| unsafe { fill_font_submenu(s) });
+        AppendMenuW(sub, MF_SEPARATOR, 0, null());
+        append_item(sub, "底部 emoji 堆叠", check_flags(PILE.load(Ordering::Relaxed)), cmd(G_CHECKS, 2));
+    });
+
+    // 鼠标特效
+    append_group(menu, "鼠标特效", |s| unsafe { fill_mouse_fx_submenu(s) });
+
+    // 音效：四档声效平铺 + 里程碑琵琶音 + 试听
+    append_group(menu, "音效", |sub| {
+        let feel = FEEL.load(Ordering::Relaxed);
+        for (i, label) in FEEL_NAMES.iter().enumerate() {
+            append_item(sub, label, selected_flags(feel, i as u32), cmd(G_FEEL, i as u32));
+        }
+        AppendMenuW(sub, MF_SEPARATOR, 0, null());
+        append_item(sub, "连击音效",
+            check_flags(MILESTONE.load(Ordering::Relaxed) && PIP_A.load(Ordering::Relaxed)),
+            cmd(G_CHECKS, 8));
+        append_item(sub, "试听声效", 0, cmd(G_ACTIONS, 0));
+    });
+
+    // 标徽
+    append_group(menu, "标徽", |sub| {
+        append_item(sub, "键速标徽", check_flags(WPM_ON.load(Ordering::Relaxed)), cmd(G_CHECKS, 0));
+        append_item(sub, "锁定标徽", check_flags(BADGE_LOCK.load(Ordering::Relaxed)), cmd(G_CHECKS, 1));
+        append_item(sub, "重置标徽", 0, cmd(G_ACTIONS, 1));
+    });
+
+    // 整体：帧率/消失时间三级 + 主题平铺 + 配色/快捷键过滤
+    append_group(menu, "整体", |sub| {
+        append_submenu(sub, "帧率", &["自动", "60", "160", "320"],
+            FPS_LEVEL.load(Ordering::Relaxed).min(3), cmd(G_FPS, 0));
+        append_group(sub, "消失时间", |s| unsafe { fill_fade_submenu(s) });
+        AppendMenuW(sub, MF_SEPARATOR, 0, null());
+        let theme = THEME.load(Ordering::Relaxed);
+        for (i, label) in ["自动", "深色", "浅色"].iter().enumerate() {
+            append_item(sub, label, selected_flags(theme, i as u32), cmd(G_THEME, i as u32));
+        }
+        AppendMenuW(sub, MF_SEPARATOR, 0, null());
+        append_item(sub, "乱跳配色", check_flags(CHAOS_COLOR.load(Ordering::Relaxed)), cmd(G_CHECKS, 5));
+        append_item(sub, "忽略组合键", check_flags(IGNORE_COMBO.load(Ordering::Relaxed)), cmd(G_CHECKS, 6));
+        append_item(sub, "忽略功能键", check_flags(IGNORE_FKEYS.load(Ordering::Relaxed)), cmd(G_CHECKS, 7));
+    });
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+
+    append_item(menu, "开机自启",
+        check_flags(autostart::is_autostart()), cmd(G_ACTIONS, 5));
     append_item(menu, "退出", 0, cmd(G_ACTIONS, 3));
 }
 
@@ -347,6 +362,7 @@ fn preview_of(hmenu: HMENU, id: u32, flags: u32) -> Option<MenuPreview> {
             // 粒子上限：一次丢出对应数量的粒子（0=自动）
             (G_CAP, 0..=5) => MenuPreview::Cap(offset),
             (G_CHECKS, 2) => MenuPreview::Pile,
+            (G_CHECKS, 8) => MenuPreview::Chord,
             (G_ACTIONS, 2) => MenuPreview::Demo,
             _ => MenuPreview::None,
         }
@@ -429,7 +445,11 @@ pub unsafe fn on_menu_select(hmenu: HMENU, id: u32, flags: u32) {
         let now = Instant::now();
         if last.0 == hmenu as usize && last.1 == id {
             if let Some(t) = last.2 {
-                let throttle = if pv == MenuPreview::Demo { 600 } else { 220 };
+                let throttle = match pv {
+                    MenuPreview::Chord => 1500,
+                    MenuPreview::Demo => 600,
+                    _ => 220,
+                };
                 if now.duration_since(t) < Duration::from_millis(throttle) { return; }
             }
         }
@@ -445,39 +465,58 @@ unsafe fn menu_preview_stop() {
     if !p.is_null() { menu_preview_at(MenuPreview::None, 0.0, 0.0, &(&*p).audio); }
 }
 
+static MENU_BUSY: AtomicBool = AtomicBool::new(false);
+struct MenuGuard;
+impl Drop for MenuGuard {
+    fn drop(&mut self) { MENU_BUSY.store(false, Ordering::Release); }
+}
+
+/// 仅一级菜单项（启动/演示/自启/退出）点击后关闭菜单；二级及更深选项点击后回到一级菜单
+#[inline]
+fn is_top_level(id: u32) -> bool {
+    id == cmd(G_TOGGLE, 0)
+        || id == cmd(G_ACTIONS, 2)
+        || id == cmd(G_ACTIONS, 3)
+        || id == cmd(G_ACTIONS, 5)
+}
+
 /// 构建并显示托盘右键菜单（ShowColorMenu 协调器）
 pub unsafe fn show_tray_menu(owner: HWND) {
-    if owner.is_null() { return; }
+    if owner.is_null() || MENU_BUSY.swap(true, Ordering::AcqRel) { return; }
+    let _guard = MenuGuard;
     let mut tracking = TrayMenuTrackingState::default();
     begin(owner, &mut tracking);
     apply_window_theme(is_dark());
     allow_dark(owner, is_dark());
     SetCursor(LoadCursorW(null_mut(), IDC_ARROW as *const u16));
 
-    let menu = CreatePopupMenu();
-    if menu.is_null() { end(&mut tracking); return; }
-    build_menu(menu);
-
     let pt = resolve_anchor(owner);
     if let Ok(mut a) = MENU_ANCHOR.lock() { *a = (pt.x, pt.y); }
-    reassert_foreground(&mut tracking);
     // 弹出菜单会占用主线程消息循环，用 16ms 定时器继续推进粒子动画
     MENU_OPEN.store(true, Ordering::Relaxed);
     SetTimer(owner, 2, 16, null_mut());
-    SetLastError(ERROR_SUCCESS);
-    let selected = TrackPopupMenu(menu,
-        TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
-        pt.x, pt.y, 0, owner, null());
+
+    // 二级及更深选项点击后重建并重新弹出一级菜单；一级选项直接关闭
+    loop {
+        let menu = CreatePopupMenu();
+        if menu.is_null() { break; }
+        build_menu(menu);
+        reassert_foreground(&mut tracking);
+        SetLastError(ERROR_SUCCESS);
+        let selected = TrackPopupMenu(menu,
+            TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+            pt.x, pt.y, 0, owner, null());
+        DestroyMenu(menu);
+        menu_preview_stop();
+        if let Ok(mut last) = LAST_HOVER.lock() { *last = (0, 0, None); }
+        if selected == 0 || IsWindow(owner) == 0 { break; }
+        SendMessageW(owner, WM_COMMAND, make_wparam(selected), 0);
+        if is_top_level(selected) || IsWindow(owner) == 0 { break; }
+    }
+
     KillTimer(owner, 2);
     MENU_OPEN.store(false, Ordering::Relaxed);
-    menu_preview_stop();
     end(&mut tracking);
-
-    if selected != 0 && IsWindow(owner) != 0 {
-        SendMessageW(owner, WM_COMMAND, make_wparam(selected), 0);
-    }
-    DestroyMenu(menu);
-    if let Ok(mut last) = LAST_HOVER.lock() { *last = (0, 0, None); }
 }
 
 /// WM_COMMAND 统一分发；返回 true 表示命令已消费
@@ -486,7 +525,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
     if let Some(font_idx) = font_of(id) {
         FONT_LEVEL.store(font_idx.min(MAX_FONT_MENU as u32), Ordering::Relaxed);
         save_settings();
-        PostMessageW(owner, WM_APP_FONT, 0, 0);
+        SendMessageW(owner, WM_APP_FONT, 0, 0);
         demo_effect();
         return true;
     }
@@ -514,7 +553,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
         (G_FEEL, 0..=3) => {
             FEEL.store(offset, Ordering::Relaxed);
             save_settings();
-            PostMessageW(owner, WM_APP_SOUND, 0, 0);
+            SendMessageW(owner, WM_APP_SOUND, 0, 0);
         }
         (G_THEME, 0..=2) => {
             THEME.store(offset, Ordering::Relaxed);
@@ -526,7 +565,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
         (G_SIZE, 0..=5) => {
             SIZE_LEVEL.store(offset, Ordering::Relaxed);
             save_settings();
-            PostMessageW(owner, WM_APP_SIZE, 0, 0);
+            SendMessageW(owner, WM_APP_SIZE, 0, 0);
             demo_effect();
         }
         (G_CAP, 0..=5) => {
@@ -539,7 +578,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             let on = !WPM_ON.load(Ordering::Relaxed);
             WPM_ON.store(on, Ordering::Relaxed);
             save_settings();
-            PostMessageW(owner, WM_APP_WPM, 0, 0);
+            SendMessageW(owner, WM_APP_WPM, 0, 0);
         }
         (G_CHECKS, 1) => {
             // 锁定标徽：同步穿透命中与拖动状态
@@ -555,16 +594,13 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             let on = !PILE.load(Ordering::Relaxed);
             PILE.store(on, Ordering::Relaxed);
             save_settings();
-            PostMessageW(owner, WM_APP_PILE, 0, 0);
+            SendMessageW(owner, WM_APP_PILE, 0, 0);
         }
-        (G_CHECKS, 3) => {
-            let on = !PIP_A.load(Ordering::Relaxed);
-            PIP_A.store(on, Ordering::Relaxed);
-            save_settings();
-        }
-        (G_CHECKS, 4) => {
-            let on = !MILESTONE.load(Ordering::Relaxed);
+        // 连击里程碑琵琶音：奖杯闪示与琶音同开同关
+        (G_CHECKS, 8) => {
+            let on = !(MILESTONE.load(Ordering::Relaxed) && PIP_A.load(Ordering::Relaxed));
             MILESTONE.store(on, Ordering::Relaxed);
+            PIP_A.store(on, Ordering::Relaxed);
             save_settings();
         }
         (G_CHECKS, 5) => {
@@ -581,7 +617,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             FADE_LEVEL.store(offset, Ordering::Relaxed);
             save_settings();
         }
-        (G_FADE, 5) => { PostMessageW(owner, WM_APP_CLEAR, 0, 0); }
+        (G_FADE, 5) => { SendMessageW(owner, WM_APP_CLEAR, 0, 0); }
         (G_CHECKS, 6) => {
             let on = !IGNORE_COMBO.load(Ordering::Relaxed);
             IGNORE_COMBO.store(on, Ordering::Relaxed);
@@ -592,7 +628,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
             IGNORE_FKEYS.store(on, Ordering::Relaxed);
             save_settings();
         }
-        (G_ACTIONS, 0) => { PostMessageW(owner, WM_APP_TEST_SOUND, 0, 0); }
+        (G_ACTIONS, 0) => { SendMessageW(owner, WM_APP_TEST_SOUND, 0, 0); }
         (G_ACTIONS, 1) => {
             BADGE_SIZE.store(48, Ordering::Relaxed);
             BADGE_X.store(i32::MIN, Ordering::Relaxed);
@@ -601,6 +637,11 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
         }
         (G_ACTIONS, 2) => { demo_effect(); }
         (G_ACTIONS, 3) => { PostMessageW(owner, WM_CLOSE, 0, 0); }
+        // 同步落盘 Startup 快捷方式，保证勾选状态与文件系统一致；托盘提示异步刷新
+        (G_ACTIONS, 5) => {
+            autostart::toggle_autostart();
+            PostMessageW(owner, WM_APP_AUTOSTART, 0, 0);
+        }
         _ => return false,
     }
     true

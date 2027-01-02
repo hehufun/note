@@ -1,0 +1,24 @@
+export const THEME = {
+  bg: '#FFFFFF', ink: '#12377F', accent: '#175EEC', soft: '#E0ECFA',
+  line: '#C9DCF5', deep: '#0B1B3A', onDeep: '#FFFFFF',
+  muted: '#4B6A9B', accentT: '#0036D8', softBlue: '#8FBDF5'
+};
+export const FONT = {
+  title: { fontFamily: 'Source Han Sans SC', eaFontFamily: 'Source Han Sans SC', fontWeight: 700 },
+  body: { fontFamily: 'Source Han Sans SC', eaFontFamily: 'Source Han Sans SC', fontWeight: 400 }
+};
+export const Head = ({ kicker, title }) => (
+  <Box style={{ position: 'absolute', left: 60, top: 60, width: 1160, height: 108 }}>
+    <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>{kicker}</Text>
+    <Box style={{ height: 14 }} />
+    <Text style={{ fontSize: 36, lineHeight: 1.2, color: THEME.ink, ...FONT.title }}>{title}</Text>
+    <Box style={{ height: 16 }} />
+    <Box style={{ width: 1160, height: 1, background: THEME.line }} />
+  </Box>
+);
+export const Foot = ({ page }) => (
+  <Box style={{ position: 'absolute', left: 60, top: 670, width: 1160, height: 24, flexDirection: 'row', justifyContent: 'space-between' }}>
+    <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>打字特效 V5.17</Text>
+    <Text style={{ fontSize: 14, color: THEME.muted, ...FONT.body }}>{page} / 07</Text>
+  </Box>
+);
