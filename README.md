@@ -4,9 +4,9 @@
 
 ## 📝 网页记事本
 
-- https://note.hehu.fun（GitHub Pages）
-- https://note.dupal.cn/（腾讯云 COS，内容相同）
-- 源码：https://github.com/hehufun/note
+- <https://note.hehu.fun> （GitHub Pages）
+- <https://note.dupal.cn/> （腾讯云 COS，内容相同）
+- 源码：<https://github.com/hehufun/note>
 
 - 路径即笔记：`#/foo/bar` 对应一条笔记，复制完整链接即可直达
 - 纯前端，内容存 `localStorage`，无需后端
@@ -19,9 +19,9 @@
 
 下载：
 
-- 固定直链：https://note.hehu.fun/firetype.exe
-- 腾讯云镜像：https://note.dupal.cn/firetype.exe
-- GitHub Release：https://github.com/hehufun/note/releases/latest/download/firetype.exe
+- 固定直链：<https://note.hehu.fun/firetype.exe>
+- 腾讯云镜像：<https://note.dupal.cn/firetype.exe>
+- GitHub Release：<https://github.com/hehufun/note/releases/latest/download/firetype.exe>
 
 - 三种模式：光环 / 打地鼠 / 对线
 - 鼠标点击特效、多档声效、连击里程碑、键速标徽
