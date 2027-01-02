@@ -16,6 +16,7 @@ use dwrite_emoji::DwriteEmoji;
 
 mod autostart;
 mod tray_promote;
+mod diag;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -233,11 +234,12 @@ const OBJID_CARET: u32 = 0xFFFF_FFF8;
 const CHILDID_SELF: i32 = 0;
 const VT_I4: u16 = 3;
 
-// 单基准递推：只改 LV1，LV2 / 上限 / 琵琶音门槛随之抬高
-const LV1: u32 = 36;
-const LV2: u32 = LV1 + 20;
-const COMBO_CAP: u32 = LV2 + 20;
-const PIPA_LV1: u32 = LV1 + 16; // 琵琶音门槛（连击 52 / 76 触发，里程碑仍是 36 / 56 / 76）
+// 单基准递推：只改 MILESTONE_STEP，各档与琵琶音门槛随之抬高
+const MILESTONE_STEP: u32 = 36; // 36/72/108/144/… 每 36 连击播报，不封顶
+const LV1: u32 = MILESTONE_STEP;
+const LV2: u32 = LV1 + MILESTONE_STEP;
+const LV3: u32 = LV2 + MILESTONE_STEP;
+const PIPA_LV1: u32 = LV2; // 首次琵琶音 72，此后每个里程碑
 const COMBO_WINDOW_MS: u128 = 420;
 
 // IID_IAccessible（bytes_le）
@@ -656,7 +658,8 @@ fn audio_thread(rx: mpsc::Receiver<u32>) {
     };
     unsafe {
         let mut hwo = null_mut();
-        if waveOutOpen(&mut hwo, 0xFFFF_FFFF, &wfx, 0, 0, 0) != 0 { return; }
+        let rc = waveOutOpen(&mut hwo, 0xFFFF_FFFF, &wfx, 0, 0, 0);
+        if rc != 0 { diag::log(&format!("audio: waveOutOpen failed rc={}", rc)); return; }
         let mut bufs: Vec<Vec<u8>> = Vec::with_capacity(AUDIO_BUFS);
         let mut hdrs: Vec<WAVEHDR> = Vec::with_capacity(AUDIO_BUFS);
         for _ in 0..AUDIO_BUFS {
@@ -668,7 +671,9 @@ fn audio_thread(rx: mpsc::Receiver<u32>) {
                 lpNext: null_mut(), reserved: 0,
             });
             bufs.push(b);
-            if waveOutPrepareHeader(hwo, hdrs.last_mut().unwrap(), size_of::<WAVEHDR>() as u32) != 0 {
+            let rc = waveOutPrepareHeader(hwo, hdrs.last_mut().unwrap(), size_of::<WAVEHDR>() as u32);
+            if rc != 0 {
+                diag::log(&format!("audio: waveOutPrepareHeader failed rc={}", rc));
                 waveOutClose(hwo); return;
             }
         }
@@ -1144,7 +1149,15 @@ struct Settings { pile: bool, size: u32, cap: u32, font: u32, fps: u32, fade: u3
     badge_pos: Option<(i32, i32)> }
 
 fn load_settings() -> Settings {
-    let s = settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let mut s = String::new();
+    if let Some(p) = settings_path() {
+        match std::fs::read_to_string(&p) {
+            Ok(v) => s = v,
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound =>
+                diag::log(&format!("settings: read failed {}: {}", p.display(), e)),
+            Err(_) => {}
+        }
+    }
     let get = |key: &str| s.lines().find_map(|l| l.trim().strip_prefix(key))
         .and_then(|v| v.parse::<u32>().ok());
     let get_i = |key: &str| s.lines().find_map(|l| l.trim().strip_prefix(key))
@@ -1188,7 +1201,7 @@ fn save_settings() {
         let pos = if bx != i32::MIN && by != i32::MIN {
             format!("bx={}\nby={}\n", bx, by)
         } else { String::new() };
-        let _ = std::fs::write(p, format!(
+        let content = format!(
             "pile={}\nsize={}\ncap={}\nfpsmode={}\nfade={}\nnocombo={}\nnofkeys={}\nfont={}\ntheme={}\nmilestone={}\npipa={}\nwpm={}\nmouse={}\nmfx={}\nfeel={}\nmode={}\nchaos={}\nlock={}\nbsize={}\n{}",
             b(PILE.load(Ordering::Relaxed)),
             SIZE_LEVEL.load(Ordering::Relaxed), CAP_LEVEL.load(Ordering::Relaxed),
@@ -1202,7 +1215,10 @@ fn save_settings() {
             b(MOUSE_FX.load(Ordering::Relaxed) != 0), MOUSE_FX.load(Ordering::Relaxed),
             FEEL.load(Ordering::Relaxed), MODE.load(Ordering::Relaxed),
             b(CHAOS_COLOR.load(Ordering::Relaxed)),
-            b(BADGE_LOCK.load(Ordering::Relaxed)), BADGE_SIZE.load(Ordering::Relaxed), pos));
+            b(BADGE_LOCK.load(Ordering::Relaxed)), BADGE_SIZE.load(Ordering::Relaxed), pos);
+        if let Err(e) = std::fs::write(&p, content) {
+            diag::log(&format!("settings: write failed {}: {}", p.display(), e));
+        }
     }
 }
 
@@ -1842,10 +1858,11 @@ unsafe fn set_tray_state(nid: &mut NOTIFYICONDATAW, on: bool, icons: (*mut c_voi
 
 /// 连击里程碑：只在任务栏托盘切换图标与悬停提示，不弹系统通知
 unsafe fn show_milestone(nid: &mut NOTIFYICONDATAW, ms_icons: &[Option<TrayIcon>; 3], combo: u32) {
-    let idx = if combo >= COMBO_CAP { 2 } else if combo >= LV2 { 1 } else { 0 };
+    let idx = if combo >= LV3 { 2 } else if combo >= LV2 { 1 } else { 0 };
     let Some(ic) = &ms_icons[idx] else { return; };
     nid.hIcon = ic.hicon;
     let emoji = ["✨", "🔥", "🏆"][idx];
+    diag::note(&format!("milestone combo={} {}", combo, emoji));
     let tip: Vec<u16> = format!("打字特效 {}\n连击 {} {}\0", APP_VERSION, combo, emoji)
         .encode_utf16().collect();
     for (d, s) in nid.szTip.iter_mut().zip(tip.iter()) { *d = *s; }
@@ -1982,7 +1999,7 @@ struct FxState {
     last: Instant,
     last_frame: Instant,
     combo: u32,
-    last_ms: u32,   // 已播报过的连击里程碑，避免封顶后每键重复
+    last_ms: u32,   // 已播报过的连击里程碑，避免每键重复
     wpm_times: VecDeque<Instant>, // 近 3 秒按键时间戳
     cps: f32,                     // 每秒字数（3 秒窗口折算）
     wpm_last: Option<Instant>,
@@ -2089,7 +2106,7 @@ impl FxState {
 
         let now = Instant::now();
         self.combo = if now.duration_since(self.last).as_millis() < COMBO_WINDOW_MS {
-            (self.combo + 1).min(COMBO_CAP)
+            self.combo.saturating_add(1)
         } else { 1 };
         if self.combo == 1 { self.last_ms = 0; }
         self.last = now;
@@ -2113,7 +2130,7 @@ impl FxState {
         if self.tier > 0 {
             let wc = fx_palette(del, enter, true);
             self.waves.push(Wave { bx: tx, by: ty, r: 5.0,
-                vr: 3.2 + self.combo as f32 * 0.08, life: 1.0, color: wc });
+                vr: 3.2 + self.combo.min(LV3) as f32 * 0.08, life: 1.0, color: wc });
             if self.waves.len() > 6 { self.waves.remove(0); }
         }
 
@@ -3074,6 +3091,7 @@ unsafe fn process_message(
         WM_APP_KEY => {
             if ACTIVE.load(Ordering::Relaxed) {
                 state.on_key(&KeyEvt { vk: msg.wParam as u32 }, cache, None);
+                diag::note(&format!("key vk={:#X} combo={}", msg.wParam, state.combo));
                 // 高 12 位带连击数，音频线程据此叠五声音阶泛音；打地鼠模式改播充气锤「叽」声
                 if sound_on() {
                     let ev = if MODE.load(Ordering::Relaxed) == 1 {
@@ -3084,14 +3102,13 @@ unsafe fn process_message(
                     let _ = audio_tx.send(ev);
                 }
                 let c = state.combo;
-                if c > state.last_ms && (c == LV1 || c == LV2 || c == COMBO_CAP) {
+                if c >= LV1 && (c - LV1) % MILESTONE_STEP == 0 && c > state.last_ms {
                     state.last_ms = c;
                     if MILESTONE.load(Ordering::Relaxed) {
                         show_milestone(nid, ms_icons, c);
                         *tray_flash = Some(Instant::now());
                     }
-                    if sound_on() && PIP_A.load(Ordering::Relaxed)
-                        && (c == PIPA_LV1 || c == COMBO_CAP) {
+                    if sound_on() && PIP_A.load(Ordering::Relaxed) && c >= PIPA_LV1 {
                         let _ = audio_tx.send(AUDIO_CHORD);
                     }
                 }
@@ -3135,7 +3152,7 @@ unsafe fn process_message(
                 let _ = audio_tx.send(ev);
             }
         }
-        WM_APP_DEMO => { run_demo(state, cache, audio_tx, None); }
+        WM_APP_DEMO => { diag::note("demo"); run_demo(state, cache, audio_tx, None); }
         WM_APP_CLEAR => {
             state.sparks.clear();
             state.waves.clear();
@@ -3151,6 +3168,7 @@ unsafe fn process_message(
         WM_APP_AUTOSTART => {
             // 实际切换已在菜单命令中同步完成，此处仅刷新托盘提示
             let on = autostart::is_autostart();
+            diag::log(&format!("autostart={}", on));
             let tip: Vec<u16> = format!(
                 "打字特效 {}\n{}\0", APP_VERSION,
                 if on { "已开机自启 ✅" } else { "已取消自启 ⏸️" }
@@ -3162,6 +3180,7 @@ unsafe fn process_message(
         WM_APP_TOGGLE => {
             let on = !ACTIVE.load(Ordering::Relaxed);
             ACTIVE.store(on, Ordering::Relaxed);
+            diag::log(&format!("active={}", on));
             *tray_flash = None;
             set_tray_state(nid, on, icons);
             if on {
@@ -3231,6 +3250,7 @@ unsafe fn close_previous_instances() {
 }
 
 fn main() {
+    diag::init(APP_VERSION);
     unsafe { close_previous_instances(); }
     let st = load_settings();
     PILE.store(st.pile, Ordering::Relaxed);
@@ -3279,7 +3299,7 @@ fn main() {
             cls.as_ptr(), null(), WS_POPUP, desk.x, desk.y,
             1, 1, null_mut(), null_mut(), hinst, null_mut(),
         );
-        if hwnd.is_null() { return; }
+        if hwnd.is_null() { diag::log("init: CreateWindowExW failed"); return; }
         HW.store(hwnd as usize, Ordering::Relaxed);
         ShowWindow(hwnd, SW_HIDE);
 
@@ -3307,7 +3327,7 @@ fn main() {
         nid.hIcon = icon_handle;
         let tip = tray_tip(ACTIVE.load(Ordering::Relaxed));
         for (d, s) in nid.szTip.iter_mut().zip(tip.iter()) { *d = *s; }
-        Shell_NotifyIconW(NIM_ADD, &nid);
+        if Shell_NotifyIconW(NIM_ADD, &nid) == 0 { diag::log("init: Shell_NotifyIconW NIM_ADD failed"); }
         tray_promote::tick();
 
         // 键速标徽独立分层窗口；创建失败时直接退出，避免空句柄
@@ -3315,6 +3335,7 @@ fn main() {
         BADGE_SIZE.store(st.badge_size, Ordering::Relaxed);
         let mut badge_opt = BadgeWindow::new(hinst);
         if badge_opt.is_none() {
+            diag::log("init: BadgeWindow::new failed, exit");
             Shell_NotifyIconW(NIM_DELETE, &nid);
             for t in ms_icons.iter().flatten() { t.destroy(); }
             if let Some(t) = &tray_on { t.destroy(); }
@@ -3340,6 +3361,7 @@ fn main() {
         let mouse_watch = std::thread::spawn(|| mouse_watch_thread(GetModuleHandleW(null())));
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hinst, 0);
         if hook.is_null() {
+            diag::log("init: SetWindowsHookExW WH_KEYBOARD_LL failed, exit");
             badge.shutdown();
             render.shutdown();
             Shell_NotifyIconW(NIM_DELETE, &nid);
@@ -3450,4 +3472,5 @@ fn main() {
         if let Some(t) = &tray_off { t.destroy(); }
         DestroyWindow(hwnd);
     }
+    diag::shutdown();
 }

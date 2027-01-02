@@ -530,6 +530,7 @@ pub unsafe fn dispatch_command(owner: HWND, wparam: WPARAM) -> bool {
         return true;
     }
     let Some((group, offset)) = group_of(id) else { return false; };
+    crate::diag::note(&format!("menu group={} offset={}", group, offset));
     match (group, offset) {
         (G_TOGGLE, 0) => { PostMessageW(owner, WM_APP_TOGGLE, 0, 0); }
         (G_MODE, 0..=2) => {
